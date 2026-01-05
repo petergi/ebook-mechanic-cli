@@ -14,14 +14,14 @@ We need a way to support both use cases in a single application while keeping th
 
 We will implement a **Dual-Mode Architecture** where the application behaves differently based on how it is invoked:
 
-1.  **TUI Mode (Default)**: Running the application without arguments (or with TUI-specific flags) launches the interactive Bubbletea interface.
-2.  **CLI Mode**: Running the application with arguments (subcommands like `validate`, `repair`) or file paths launches the Cobra-based command-line interface.
+1. **TUI Mode (Default)**: Running the application without arguments (or with TUI-specific flags) launches the interactive Bubbletea interface.
+2. **CLI Mode**: Running the application with arguments (subcommands like `validate`, `repair`) or file paths launches the Cobra-based command-line interface.
 
 ## Implementation
 
 - **Entry Point**: `cmd/ebm/main.go` detects arguments.
-    - If `len(os.Args) == 1`: Launch TUI (`tui.Run()`).
-    - Else: Execute Cobra root command (`cli.Execute()`).
+  - If `len(os.Args) == 1`: Launch TUI (`tui.Run()`).
+  - Else: Execute Cobra root command (`cli.Execute()`).
 - **CLI Framework**: Use `spf13/cobra` for robust command and flag parsing.
 - **Shared Logic**: Business logic (validation, repair, batch processing) is moved to `internal/operations` to be consumed by both `internal/tui` and `internal/cli`.
 - **Bypass Mode**: The CLI root command is configured to accept arbitrary arguments. If a file or directory path is provided as the first argument, it defaults to a `validate` operation, allowing for quick checks (`ebm book.epub`).
@@ -42,7 +42,7 @@ We will implement a **Dual-Mode Architecture** where the application behaves dif
 
 ## Alternatives Considered
 
-1.  **Separate Binaries**: `ebm-tui` and `ebm-cli`.
+1. **Separate Binaries**: `ebm-tui` and `ebm-cli`.
     - *Rejected*: Higher maintenance burden, confusing for users.
-2.  **Flags for Mode**: `ebm --tui` vs `ebm --cli`.
+2. **Flags for Mode**: `ebm --tui` vs `ebm --cli`.
     - *Rejected*: Less intuitive. Defaulting to TUI on no-args is a standard pattern for modern terminal tools (e.g., `lazygit`).
