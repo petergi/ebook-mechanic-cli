@@ -11,9 +11,8 @@ checks the binary and records a SHA-256 digest. The publishing job downloads
 those files, verifies the digests and attaches the binaries and checksums.
 Only that job has write access. The release workflow does not rebuild the code.
 
-The pinned library currently permits standalone validation only. Publishing
-repair support requires a compatible library release, a tested dependency
-update and a native repair rehearsal. Local workspace files stay untracked.
+Test the pinned library release on a supported macOS volume before tagging.
+Keep local Go workspace overrides untracked.
 
 See [GitHub Actions security guidance](https://docs.github.com/en/actions/reference/security/secure-use)
 and the [Go vulnerability checker](https://go.dev/doc/security/vuln/).

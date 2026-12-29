@@ -33,7 +33,6 @@ func assertBytes(t *testing.T, path string, want []byte) {
 	}
 }
 func TestPublication(t *testing.T) {
-	_, enabled := any(ebmlib.RepairOptions{}).(checkedWriter)
 	root := t.TempDir()
 	base := filepath.Join(root, "recovery")
 	var backups []string
@@ -41,7 +40,7 @@ func TestPublication(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			name, orig := fixture(t, t.TempDir(), file)
 			result, _, err := NewRepairOperation(t.Context()).ExecuteWithSaveMode(name, RepairSaveModeBackupOriginal, base)
-			if !enabled || file == "no_container.epub" || file == "no_header.pdf" {
+			if file == "no_container.epub" || file == "no_header.pdf" {
 				if err == nil {
 					t.Fatalf("unexpected success: %+v", result)
 				}
@@ -96,10 +95,7 @@ func (w intercept) RepairTo(c context.Context, ext string, src io.ReaderAt, n in
 }
 
 func TestPublicationStops(t *testing.T) {
-	w, enabled := any(ebmlib.RepairOptions{}).(checkedWriter)
-	if !enabled {
-		return
-	}
+	w := ebmlib.RepairOptions{}
 	for _, tc := range []string{"hardlink", "symlink", "cancel", "stale", "backup", "managed", "unwritable"} {
 		t.Run(tc, func(t *testing.T) {
 			root := t.TempDir()

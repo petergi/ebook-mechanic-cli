@@ -15,7 +15,7 @@ A green test run alone does not establish release readiness.
 Use throwaway folders and generated books. The small samples under
 internal/operations/testdata come from the sibling library fixture generators.
 Run the suite in standalone mode and again with the local library workspace.
-The first checks that repair is unavailable without a checked writer. The second
-exercises the writer on supported macOS volumes. Tests cover collision refusal,
+Both must exercise checked repair on supported macOS volumes.
+Tests cover collision refusal,
 stale edits, cancellation, failed validation, recovery, interactive operation,
 quarantine approval and restoration. Never run a repair test on a personal library.

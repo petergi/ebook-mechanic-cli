@@ -66,7 +66,6 @@ func (r *RepairOperation) ExecuteWithPreview(filePath string, preview *ebmlib.Re
 	return nil, fmt.Errorf("direct repair output is disabled")
 }
 
-// checkedWriter is available in the local library and the next release.
 // Do not fall back to the path-based API that can hide finalization errors.
 type checkedWriter interface {
 	RepairTo(context.Context, string, io.ReaderAt, int64, *ebmlib.RepairPreview, io.Writer) (*ebmlib.RepairResult, error)
@@ -83,10 +82,7 @@ func (r *RepairOperation) ExecuteWithSaveMode(filePath string, mode RepairSaveMo
 	if mode != RepairSaveModeBackupOriginal {
 		return nil, "", fmt.Errorf("verified backup and validation required")
 	}
-	writer, ok := any(ebmlib.RepairOptions{Aggressive: r.aggressive}).(checkedWriter)
-	if !ok {
-		return nil, "", fmt.Errorf("repair disabled: this build needs ebook-mechanic-lib with checked RepairTo support")
-	}
+	writer := ebmlib.RepairOptions{Aggressive: r.aggressive}
 	result, err := r.publish(filePath, ext, backupDir, writer)
 	if err != nil || result == nil || !result.Success {
 		return result, "", err

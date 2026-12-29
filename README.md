@@ -22,11 +22,9 @@ covers batch selection, standard input, output and automation. See the
 
 ## Before repairing
 
-- The standalone dependency is ebook-mechanic-lib v0.3.0. That version supports
-  validation. Repair fails closed until the checked writer API is available.
-- A local Go workspace can include both this project and the patched sibling
-  library. Keep the workspace files local. In-place repair requires the checked
-  library and a macOS volume supporting cloning and atomic name exchange.
+- The pinned ebook-mechanic-lib v0.4.0 includes checked repair output.
+  In-place repair requires a macOS volume supporting cloning and atomic
+  name exchange. Other platforms support validation only.
 - Use an unmanaged copy with no other writers. Close readers and editors.
   Links, ambiguous paths, managed Calibre collections and inaccessible backups
   block repair. Aggressive repair can discard content even if validation passes.

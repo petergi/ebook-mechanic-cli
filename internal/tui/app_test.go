@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -675,8 +674,7 @@ func TestTUIVerifiedRepair(t *testing.T) {
 
 func verifyFixture(t *testing.T, name string, orig []byte) bool {
 	t.Helper()
-	_, checked := reflect.TypeOf(ebmlib.RepairOptions{}).MethodByName("RepairTo")
-	enabled := checked && runtime.GOOS == "darwin"
+	enabled := runtime.GOOS == "darwin"
 	data, err := os.ReadFile(name)
 	if err != nil || bytes.Equal(data, orig) == enabled {
 		t.Fatalf("enabled=%t: unexpected book, %v", enabled, err)
