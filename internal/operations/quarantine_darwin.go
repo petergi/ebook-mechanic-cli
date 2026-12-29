@@ -80,9 +80,25 @@ func recordMove(dir, name string, data []byte) error {
 	return errors.Join(err, f.Sync(), f.Close(), syncDirectory(dir))
 }
 
+type folderMover struct {
+	mkdir   func(string, os.FileMode) error
+	syncDir func(string) error
+	record  func(string, string, []byte) error
+	open    func(string) (*os.File, error)
+	rename  func(int, string, int, string, uint32) error
+}
+
+func nativeMover() folderMover {
+	return folderMover{mkdir: os.Mkdir, syncDir: syncDirectory, record: recordMove, open: os.Open, rename: unix.RenameatxNp}
+}
+
 // ReviewFolder never derives a destination from a record supplied on disk.
 // A restore can only return to the same basename under the original parent.
 func ReviewFolder(ctx context.Context, raw string, restore, empty bool, approve func(FolderReview) (bool, error)) error {
+	return nativeMover().review(ctx, raw, restore, empty, approve)
+}
+
+func (m folderMover) review(ctx context.Context, raw string, restore, empty bool, approve func(FolderReview) (bool, error)) error {
 	if _, err := CheckedPath(raw); err != nil {
 		return err
 	}
@@ -99,13 +115,6 @@ func ReviewFolder(ctx context.Context, raw string, restore, empty bool, approve 
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil || real != path {
 		return errors.New("links are not eligible")
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	if cwd == path || strings.HasPrefix(cwd, path+"/") {
-		return errors.New("cannot move the working directory")
 	}
 	original := path
 	transaction := filepath.Join(filepath.Dir(path), ".ebm", "quarantine", rand.Text())
@@ -132,6 +141,33 @@ func ReviewFolder(ctx context.Context, raw string, restore, empty bool, approve 
 		from, to = stored, original
 	}
 	check := func() ([]byte, error) {
+		// Getwd can use a logical path through /var or another symlink.
+		cwd, e := os.Getwd()
+		if e != nil {
+			return nil, e
+		}
+		cwd, e = filepath.EvalSymlinks(cwd)
+		if e != nil {
+			return nil, e
+		}
+		source, e := os.Lstat(from)
+		if e != nil {
+			return nil, e
+		}
+		for {
+			ancestor, err := os.Stat(cwd)
+			if err != nil {
+				return nil, err
+			}
+			if os.SameFile(source, ancestor) {
+				return nil, errors.New("cannot move the working directory")
+			}
+			if cwd == filepath.Dir(cwd) {
+				break
+			}
+			cwd = filepath.Dir(cwd)
+		}
+
 		if _, e := checkedLocation(original); e != nil {
 			return nil, e
 		}
@@ -196,30 +232,30 @@ func ReviewFolder(ctx context.Context, raw string, restore, empty bool, approve 
 				return err
 			}
 		}
-		if err = os.Mkdir(transaction, 0700); err != nil {
+		if err = m.mkdir(transaction, 0700); err != nil {
 			return err
 		}
-		if err = os.Mkdir(journal, 0700); err != nil {
+		if err = m.mkdir(journal, 0700); err != nil {
 			return err
 		}
-		if err = syncDirectory(transaction); err != nil {
+		if err = m.syncDir(transaction); err != nil {
 			return err
 		}
-		if err = syncDirectory(filepath.Dir(transaction)); err != nil {
+		if err = m.syncDir(filepath.Dir(transaction)); err != nil {
 			return err
 		}
 	} else {
 		phase = "restore-" + rand.Text() + "-"
 	}
-	if err = recordMove(journal, phase+"intent.json", plan); err != nil {
+	if err = m.record(journal, phase+"intent.json", plan); err != nil {
 		return err
 	}
-	src, err := os.Open(filepath.Dir(from))
+	src, err := m.open(filepath.Dir(from))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = src.Close() }()
-	dst, err := os.Open(filepath.Dir(to))
+	dst, err := m.open(filepath.Dir(to))
 	if err != nil {
 		return err
 	}
@@ -237,7 +273,7 @@ func ReviewFolder(ctx context.Context, raw string, restore, empty bool, approve 
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = unix.RenameatxNp(int(src.Fd()), filepath.Base(from), int(dst.Fd()), filepath.Base(to), unix.RENAME_EXCL); err != nil {
+	if err = m.rename(int(src.Fd()), filepath.Base(from), int(dst.Fd()), filepath.Base(to), unix.RENAME_EXCL); err != nil {
 		return err
 	}
 	err = errors.Join(src.Sync(), dst.Sync())
@@ -246,7 +282,7 @@ func ReviewFolder(ctx context.Context, raw string, restore, empty bool, approve 
 		err = errors.Join(err, errors.New("unexpected folder after move"))
 	}
 	if err == nil {
-		err = recordMove(journal, phase+"committed.json", plan)
+		err = m.record(journal, phase+"committed.json", plan)
 	}
 	if err != nil {
 		return fmt.Errorf("move occurred, inspect %q and %q before retrying: %w", to, transaction, err)

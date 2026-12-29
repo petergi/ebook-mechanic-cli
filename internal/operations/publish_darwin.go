@@ -166,7 +166,26 @@ func openRegular(path string) (*os.File, os.FileInfo, error) {
 	return f, st, nil
 }
 
+// Bind system calls per transaction so partial failures can be exercised
+// without changing other workers' operations.
+type publication struct {
+	*RepairOperation
+	clone    func(int, int, string, int) error
+	rename   func(int, string, int, string, uint32) error
+	digest   func(context.Context, *os.File) (string, error)
+	validate func(string) (*ebmlib.ValidationReport, error)
+	preview  func(string) (*ebmlib.RepairPreview, error)
+}
+
+func (r *RepairOperation) publisher() publication {
+	return publication{RepairOperation: r, clone: unix.Fclonefileat, rename: unix.RenameatxNp, digest: digest, validate: NewValidateOperation(r.ctx).Execute, preview: r.Preview}
+}
+
 func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebmlib.RepairResult, error) {
+	return r.publisher().run(name, ext, base, w)
+}
+
+func (r publication) run(name, ext, base string, w checkedWriter) (*ebmlib.RepairResult, error) {
 	if _, err := CheckedPath(name); err != nil {
 		return nil, err
 	}
@@ -193,13 +212,13 @@ func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebm
 		return nil, err
 	}
 	defer func() { _ = parent.Close() }()
-	before, err := digest(r.ctx, src)
+	before, err := r.digest(r.ctx, src)
 	if err != nil {
 		return nil, err
 	}
 	// Avoid leaving backups for valid books. All work on invalid books uses the snapshot.
-	validator := NewValidateOperation(r.ctx)
-	initial, err := validator.Execute(path)
+
+	initial, err := r.validate(path)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +227,7 @@ func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebm
 	}
 	initial.FilePath = name
 	if initial.IsValid {
-		if after, e := digest(r.ctx, src); e != nil || after != before || !sameEntry(path, info) {
+		if after, e := r.digest(r.ctx, src); e != nil || after != before || !sameEntry(path, info) {
 			return nil, errors.New("source changed during inspection")
 		}
 		return &ebmlib.RepairResult{Success: true, Report: initial}, nil
@@ -222,7 +241,7 @@ func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebm
 	if filepath.Base(i.Backup) == filepath.Base(i.Exchange) {
 		return nil, errors.New("reserved exchange name")
 	}
-	if err = unix.Fclonefileat(int(src.Fd()), int(dir.Fd()), filepath.Base(i.Backup), cloneACL); err != nil {
+	if err = r.clone(int(src.Fd()), int(dir.Fd()), filepath.Base(i.Backup), cloneACL); err != nil {
 		return nil, fmt.Errorf("backup requires same-volume cloning: %w", err)
 	}
 	snap, ref, err := openRegular(i.Backup)
@@ -230,14 +249,14 @@ func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebm
 		return nil, err
 	}
 	defer func() { _ = snap.Close() }()
-	sum, err := digest(r.ctx, snap)
+	sum, err := r.digest(r.ctx, snap)
 	if err = errors.Join(err, snap.Sync(), dir.Sync()); err != nil {
 		return nil, err
 	}
 	if sum != before {
 		return nil, errors.New("snapshot differs from original")
 	}
-	report, err := validator.Execute(i.Backup)
+	report, err := r.validate(i.Backup)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +265,7 @@ func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebm
 	}
 	report.FilePath = name
 	result := &ebmlib.RepairResult{Report: report, BackupPath: i.Backup}
-	preview, err := r.Preview(i.Backup)
+	preview, err := r.preview(i.Backup)
 	if err != nil {
 		return result, err
 	}
@@ -258,7 +277,7 @@ func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebm
 	if err != nil {
 		return result, err
 	}
-	checked, err := validator.Execute(i.Exchange)
+	checked, err := r.validate(i.Exchange)
 	if err != nil {
 		return result, err
 	}
@@ -274,7 +293,7 @@ func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebm
 	if ci.Mode() != info.Mode() || ci.Sys().(*syscall.Stat_t).Uid != info.Sys().(*syscall.Stat_t).Uid || ci.Sys().(*syscall.Stat_t).Gid != info.Sys().(*syscall.Stat_t).Gid {
 		return result, errors.New("candidate ownership or permissions differ")
 	}
-	i.CandidateSHA256, err = digest(r.ctx, cf)
+	i.CandidateSHA256, err = r.digest(r.ctx, cf)
 	if err != nil {
 		return result, err
 	}
@@ -290,7 +309,7 @@ func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebm
 		info os.FileInfo
 		want string
 	}{{cf, ci, i.CandidateSHA256}, {snap, ref, before}, {src, info, before}} {
-		current, e := digest(r.ctx, check.file)
+		current, e := r.digest(r.ctx, check.file)
 		if e != nil {
 			return result, e
 		}
@@ -311,7 +330,7 @@ func (r *RepairOperation) publish(name, ext, base string, w checkedWriter) (*ebm
 	if err = r.ctx.Err(); err != nil {
 		return result, err
 	}
-	if err = unix.RenameatxNp(int(dir.Fd()), filepath.Base(i.Exchange), int(parent.Fd()), filepath.Base(path), unix.RENAME_SWAP); err != nil {
+	if err = r.rename(int(dir.Fd()), filepath.Base(i.Exchange), int(parent.Fd()), filepath.Base(path), unix.RENAME_SWAP); err != nil {
 		return result, fmt.Errorf("exchange failed, backup %q: %w", i.Backup, err)
 	}
 	// Even after an interrupted exchange the exact displaced file remains available.
