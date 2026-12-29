@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -127,7 +128,7 @@ func runBatchRepair(ctx context.Context, dir string, f *batchFlags, root *RootFl
 	return runBatch(ctx, dir, f, root, operations.OperationRepair)
 }
 
-func runBatch(ctx context.Context, dir string, f *batchFlags, root *RootFlags, op operations.OperationType) error {
+func runBatch(ctx context.Context, dir string, f *batchFlags, root *RootFlags, op operations.OperationType) (err error) {
 	if f.jobs < 1 || f.jobs > 64 {
 		return fmt.Errorf("--jobs must be 1-64")
 	}
@@ -171,6 +172,13 @@ func runBatch(ctx context.Context, dir string, f *batchFlags, root *RootFlags, o
 	cfg.BackupDir = f.backupDir
 	cfg.Aggressive = f.aggressive
 	cfg.SummaryOnly = f.summaryOnly
+	if opts.Version == 2 && !opts.SummaryOnly {
+		if err = opts.startSpool(); err != nil {
+			return fmt.Errorf("prepare detailed report: %w", err)
+		}
+		defer func() { err = errors.Join(err, opts.spool.close()) }()
+		cfg.StoreDetail = opts.storeRow
+	}
 	if err = opts.reserve(); err != nil {
 		return err
 	}
@@ -199,7 +207,9 @@ func runBatch(ctx context.Context, dir string, f *batchFlags, root *RootFlags, o
 	}
 	summary := operations.AggregateResults(results, time.Since(start), op)
 	summary.Options = operations.BatchOptions{NumWorkers: cfg.NumWorkers, Aggressive: cfg.Aggressive}
-	if op == operations.OperationRepair {
+	if err = bp.ReportError(); err != nil {
+		err = fmt.Errorf("stage detailed report: %w", err)
+	} else if op == operations.OperationRepair {
 		err = WriteBatchRepairReport(&summary, opts)
 	} else {
 		err = WriteBatchValidationReport(&summary, opts)

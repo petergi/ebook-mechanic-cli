@@ -26,6 +26,9 @@ const (
 
 // BatchConfig configures batch processing behavior
 type BatchConfig struct {
+	// StoreDetail receives completed results serially before discarding bulky details.
+	// A failure stops new work. Check ReportError after Execute returns.
+	StoreDetail func(Result) error
 	StopOnError bool
 	SummaryOnly bool
 	NumWorkers  int           // Number of concurrent workers
@@ -123,6 +126,7 @@ func (r Result) MarshalJSON() ([]byte, error) {
 }
 
 type BatchProcessor struct {
+	reportErr  error
 	config     BatchConfig
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -236,7 +240,13 @@ func (bp *BatchProcessor) Execute(files []string, op OperationType) []Result {
 			if bp.config.StopOnError && r.Status != "valid" && r.Status != "unchanged" && r.Status != "repaired" && stop == nil {
 				stop = errSkipped
 			}
-			if bp.config.SummaryOnly {
+			if store := bp.config.StoreDetail; store != nil && bp.reportErr == nil {
+				if err := store(r); err != nil {
+					bp.reportErr = err
+					stop = errSkipped
+				}
+			}
+			if bp.config.SummaryOnly || bp.config.StoreDetail != nil {
 				if r.Report != nil {
 					r.Report = &ebmlib.ValidationReport{IsValid: r.Report.IsValid, FilePath: r.FilePath}
 				}
@@ -260,6 +270,9 @@ func (bp *BatchProcessor) Execute(files []string, op OperationType) []Result {
 	}
 	return results
 }
+
+// ReportError is the first failure delivering detailed rows during Execute.
+func (bp *BatchProcessor) ReportError() error { return bp.reportErr }
 
 // processTask processes a single task
 func (bp *BatchProcessor) processTask(task Task) Result {

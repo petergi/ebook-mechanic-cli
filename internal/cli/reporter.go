@@ -129,6 +129,7 @@ type ReportOptions struct {
 	Filter       *SeverityFilter
 	OutputPath   string
 	destination  *os.File
+	spool        *rowSpool
 	ColorEnabled bool
 	Verbose      bool
 	SummaryOnly  bool

@@ -86,3 +86,13 @@ the hidden journal together. Use the quarantine command on that stored path
 with --unmanaged and --restore to review undo. Include --empty again if needed.
 Restoring requires its own --apply and fresh approval. A changed folder or
 occupied destination stops the move. Keep other applications closed throughout.
+
+### Large JSON reports
+
+For detailed batches, select JSON version 2. Completed file details go to a private
+temporary file and are copied to the report in sorted path order. Memory still
+includes the paths, recovery information and active work. Allow temporary space
+for the detailed rows in addition to the final report. A staging failure stops
+new work and returns an error. Check reported backups before retrying repairs.
+Summary mode skips the temporary file. Legacy JSON and human-readable detailed
+reports retain their results in memory.

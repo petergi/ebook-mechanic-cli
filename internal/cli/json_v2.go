@@ -71,26 +71,74 @@ func (o *ReportOptions) writeV2(b *operations.BatchResult) (err error) {
 				return err
 			}
 		}
-		row := fileV2{Path: r.FilePath, Status: r.Status}
-		if r.Error != nil {
-			row.Error = r.Error.Error()
+		if o.spool != nil {
+			if pos, ok := o.spool.rows[r.FilePath]; ok {
+				if _, err = io.CopyN(w, io.NewSectionReader(o.spool.file, pos.start, pos.size), pos.size); err != nil {
+					return err
+				}
+				continue
+			}
 		}
-		v := r.Report
-		if r.Repair != nil {
-			row.Backup = r.Repair.BackupPath
-			row.Actions = r.Repair.ActionsApplied
-			v = r.Repair.Report
-		}
-		row.Validation = o.Filter.FilterReport(v)
-		if !o.SummaryOnly {
-			total, displayed := issueCount(v), issueCount(row.Validation)
-			row.Issues = &total
-			row.Displayed = &displayed
-		}
+		row := o.row(r)
 		if err = enc.Encode(row); err != nil {
 			return err
 		}
 	}
 	_, err = io.WriteString(w, "]}\n")
 	return err
+}
+
+func (o *ReportOptions) row(r *operations.Result) fileV2 {
+	row := fileV2{Path: r.FilePath, Status: r.Status}
+	if r.Error != nil {
+		row.Error = r.Error.Error()
+	}
+	v := r.Report
+	if r.Repair != nil {
+		row.Backup = r.Repair.BackupPath
+		row.Actions = r.Repair.ActionsApplied
+		v = r.Repair.Report
+	}
+	row.Validation = o.Filter.FilterReport(v)
+	if !o.SummaryOnly {
+		total, displayed := issueCount(v), issueCount(row.Validation)
+		row.Issues = &total
+		row.Displayed = &displayed
+	}
+	return row
+}
+
+// Keep only byte ranges in memory. Discovery produces unique paths.
+// Skipped and preflight-failed files need no spool entry.
+type byteRange struct{ start, size int64 }
+type rowSpool struct {
+	file   *os.File
+	rows   map[string]byteRange
+	offset int64
+}
+
+func (o *ReportOptions) startSpool() error {
+	f, err := os.CreateTemp("", "ebm-report-*.jsonl")
+	if err != nil {
+		return err
+	}
+	o.spool = &rowSpool{file: f, rows: make(map[string]byteRange)}
+	return nil
+}
+func (o *ReportOptions) storeRow(r operations.Result) error {
+	data, err := json.Marshal(o.row(&r))
+	if err != nil {
+		return err
+	}
+	s := o.spool
+	n, err := s.file.Write(append(data, '\n'))
+	if err != nil {
+		return err
+	}
+	s.rows[r.FilePath] = byteRange{s.offset, int64(n)}
+	s.offset += int64(n)
+	return nil
+}
+func (s *rowSpool) close() error {
+	return errors.Join(s.file.Close(), os.Remove(s.file.Name()))
 }
