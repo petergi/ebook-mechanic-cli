@@ -316,14 +316,15 @@ func (bp *BatchProcessor) Cancel() {
 
 // BatchResult contains aggregated results of a batch operation
 type BatchResult struct {
-	Counts     map[string]int
-	Valid      []Result // Processed successfully and found valid
-	Invalid    []Result // Processed successfully but found invalid
-	Errored    []Result // Failed to process due to system/IO error
-	Successful []Result // Deprecated: use Valid
-	Failed     []Result // Deprecated: use Invalid or Errored
-	Duration   time.Duration
-	Total      int
+	Counts         map[string]int
+	SkippedBackups []string `json:",omitempty"`
+	Valid          []Result // Processed successfully and found valid
+	Invalid        []Result // Processed successfully but found invalid
+	Errored        []Result // Failed to process due to system/IO error
+	Successful     []Result // Deprecated: use Valid
+	Failed         []Result // Deprecated: use Invalid or Errored
+	Duration       time.Duration
+	Total          int
 
 	// Repair-specific metrics
 	Operation        OperationType // The operation that was performed

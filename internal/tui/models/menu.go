@@ -63,7 +63,7 @@ func NewMenuModel() MenuModel {
 			},
 			{
 				Label:       "Settings",
-				Description: "Adjust batch jobs and validation",
+				Description: "Adjust batch jobs and aggressive repair",
 				Action:      "settings",
 			},
 			{

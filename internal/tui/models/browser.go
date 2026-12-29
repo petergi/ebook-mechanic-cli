@@ -276,7 +276,7 @@ func (m BrowserModel) View() string {
 			BorderForeground(styles.ColorError).
 			Padding(0, 1).
 			Width(m.width - 8).
-			Render(styles.IconCross + " " + m.errorMsg)
+			Render(styles.IconCross + " " + report.Plain(m.errorMsg))
 	}
 
 	// Render file list with scrolling in a bordered box

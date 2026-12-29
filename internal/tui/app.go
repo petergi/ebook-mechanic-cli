@@ -390,8 +390,9 @@ func (a App) batch(path string, files []string, op operations.OperationType) (te
 	run := func() tea.Msg {
 		start := time.Now()
 		var err error
+		var skipped []string
 		if path != "" {
-			files, err = operations.Discover(a.ctx, path, operations.FindFilesOptions{Recursive: true, MaxDepth: -1, Repair: op == operations.OperationRepair})
+			files, err = operations.Discover(a.ctx, path, operations.FindFilesOptions{Recursive: true, MaxDepth: -1, Repair: op == operations.OperationRepair, Warn: func(p string) { skipped = append(skipped, p) }})
 			if err == nil && len(files) == 0 {
 				err = fmt.Errorf("no matching books")
 			}
@@ -401,6 +402,7 @@ func (a App) batch(path string, files []string, op operations.OperationType) (te
 			results = []operations.Result{{FilePath: path, Error: fmt.Errorf("scan incomplete: %w", err)}}
 		}
 		summary := operations.AggregateResults(results, time.Since(start), op)
+		summary.SkippedBackups = skipped
 		summary.Options = operations.BatchOptions{NumWorkers: min(cfg.NumWorkers, len(files)), Aggressive: cfg.Aggressive}
 		return models.OperationDoneMsg{RunID: a.runID, Result: summary}
 	}
@@ -566,12 +568,14 @@ func (a App) startRepair(filePath string) (tea.Model, tea.Cmd) {
 }
 
 // Run starts the TUI application
-func Run() error {
+func Run() error { return runProgram(tea.WithAltScreen()) }
+
+func runProgram(options ...tea.ProgramOption) error {
 	app := NewApp()
 	parent, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	app.parent = parent
-	p := tea.NewProgram(app, tea.WithAltScreen())
+	p := tea.NewProgram(app, options...)
 
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("error running program: %w", err)

@@ -76,7 +76,7 @@ func NewCalibreModel(libraryPath string, width, height int) CalibreModel {
 	return CalibreModel{
 		libraryPath:  libraryPath,
 		state:        calibreStateScanning,
-		viewportSize: height - 20,
+		viewportSize: max(1, height-20),
 		width:        width,
 		height:       height,
 		scanning:     true,
@@ -109,7 +109,8 @@ func (m CalibreModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.viewportSize = msg.Height - 20
+		m.viewportSize = max(1, msg.Height-20)
+		m.viewportTop = min(m.viewportTop, max(0, m.itemCount()-m.viewportSize))
 		styles.AdaptToTerminal(m.width, m.height)
 		return m, nil
 
@@ -177,8 +178,7 @@ func (m CalibreModel) handleResultsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "down", "j":
-		items := m.currentItems()
-		if m.viewportTop < len(items)-m.viewportSize {
+		if m.viewportTop < m.itemCount()-m.viewportSize {
 			m.viewportTop++
 		}
 		return m, nil
@@ -194,6 +194,13 @@ func (m CalibreModel) handleResultsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+func (m CalibreModel) itemCount() int {
+	if m.selectedFilter == 2 {
+		return len(m.currentEmptyAuthors())
+	}
+	return len(m.currentItems())
 }
 
 func (m CalibreModel) currentItems() []CalibreBook {
@@ -362,7 +369,7 @@ func (m CalibreModel) renderResults() string {
 			"📁 Books without ebook files: %d\n"+
 			"📋 Books without metadata: %d\n"+
 			"🗂️  Empty author folders: %d",
-		m.scanResult.LibraryPath,
+		report.Plain(m.scanResult.LibraryPath),
 		m.scanResult.TotalAuthors,
 		m.scanResult.TotalBooks,
 		m.scanResult.ScanDuration.Round(time.Millisecond),
@@ -408,7 +415,7 @@ func (m CalibreModel) renderResults() string {
 		// Empty authors view
 		emptyAuthors := m.currentEmptyAuthors()
 		if len(emptyAuthors) == 0 {
-			itemsContent = styles.SuccessStyle.Render("✓ No empty author folders found!")
+			itemsContent = styles.MutedStyle.Render("No empty author folders recorded.")
 		} else {
 			start := m.viewportTop
 			end := start + m.viewportSize
@@ -430,7 +437,7 @@ func (m CalibreModel) renderResults() string {
 		// Books view
 		items := m.currentItems()
 		if len(items) == 0 {
-			itemsContent = styles.SuccessStyle.Render("✓ No issues found in this category!")
+			itemsContent = styles.MutedStyle.Render("No entries recorded in this category.")
 		} else {
 			start := m.viewportTop
 			end := start + m.viewportSize
@@ -442,7 +449,7 @@ func (m CalibreModel) renderResults() string {
 				book := items[i]
 				line := fmt.Sprintf("%s / %s", report.Plain(book.Author), report.Plain(book.BookTitle))
 				if m.selectedFilter == 1 && len(book.EbookFiles) > 0 {
-					line += fmt.Sprintf(" [%s]", strings.Join(book.EbookFiles, ", "))
+					line += fmt.Sprintf(" [%s]", report.Plain(strings.Join(book.EbookFiles, ", ")))
 				}
 				itemsContent += line + "\n"
 			}

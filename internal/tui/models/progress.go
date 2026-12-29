@@ -251,6 +251,9 @@ func (m ProgressModel) renderDone() string {
 	color := styles.ColorSuccess
 	if result, ok := m.result.(operations.BatchResult); ok {
 		summaryText = fmt.Sprintf("%s\n%d successful, %d unsuccessful out of %d", m.operation, len(result.Successful), len(result.Failed), result.Total)
+		if n := len(result.SkippedBackups); n > 0 {
+			summaryText += fmt.Sprintf("\nSkipped %d possible legacy backups", n)
+		}
 		if len(result.Failed) > 0 || result.Total == 0 {
 			color = styles.ColorError
 			title = styles.RenderTitle("Review required")

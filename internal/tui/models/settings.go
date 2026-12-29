@@ -38,12 +38,9 @@ func NewSettingsModel(jobs int, aggressive bool, width, height int) SettingsMode
 		height = 24
 	}
 	if jobs <= 0 {
-		jobs = runtime.NumCPU()
+		jobs = runtime.GOMAXPROCS(0)
 	}
-	if jobs < settingsMinJobs {
-		jobs = settingsMinJobs
-	}
-
+	jobs = min(jobs, settingsMaxJobs)
 	return SettingsModel{
 		jobs:       jobs,
 		aggressive: aggressive,
