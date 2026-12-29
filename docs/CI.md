@@ -1,18 +1,24 @@
-# Continuous integration and release checks
+# Continuous integration and releases
 
-Pushes and pull requests targeting master, main or develop run standalone
-checks with workspace overrides disabled. The test jobs cover Go 1.26 and
-1.27 on Linux and macOS. They check modules, vet, race tests, installation
-and local links. The newer Go jobs also run lint and dependency checks.
+The [CI workflow](../.github/workflows/ci.yaml) runs on pushes and pull requests
+targeting master, main or develop. It also serves the release workflow. With
+Go workspace overrides disabled, Linux and macOS jobs test Go 1.26 and 1.27.
+They check module consistency, vet, race tests, installation and local documentation
+links. Go 1.27 jobs also run golangci-lint, govulncheck and the 95% statement
+coverage check for every Go package on each supported branch and release tag.
 
-A version tag invokes that same workflow with the per-package coverage gate
-enabled. Each target builds on a matching runner, validates a sample book,
-checks the binary and records a SHA-256 digest. The publishing job downloads
-those files, verifies the digests and attaches the binaries and checksums.
-Only that job has write access. The release workflow does not rebuild the code.
+The [release workflow](../.github/workflows/release.yaml) starts on a pushed tag
+matching `v*`. Its verification stage includes the per-package threshold from
+[ADR 0004](adr/0004-95-percent-test-coverage-requirement.md). Before tagging,
+rehearse a native repair on generated books with the pinned library and follow
+the [testing guide](TESTING.md).
 
-Test the pinned library release on a supported macOS volume before tagging.
-Keep local Go workspace overrides untracked.
+The artifact jobs build for macOS arm64 and amd64, Linux amd64 and Windows amd64.
+Each runner checks the target, validates a sample EPUB, scans the binary and
+records a SHA-256 digest. The release publishing job downloads the tested
+artifacts, checks their digests and attaches the binaries and `SHA256SUMS`
+to the GitHub release. Only that job has repository write access.
 
-See [GitHub Actions security guidance](https://docs.github.com/en/actions/reference/security/secure-use)
-and the [Go vulnerability checker](https://go.dev/doc/security/vuln/).
+A tag can exist while jobs are queued or after a failure. Confirm the publishing
+job succeeded before describing the assets as released. A successful build on
+another operating system does not enable in-place repair there.

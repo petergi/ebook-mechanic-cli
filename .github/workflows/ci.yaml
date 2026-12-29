@@ -45,8 +45,8 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           govulncheck ./...
-      - name: Enforce ADR 0004 before release
-        if: startsWith(github.ref, 'refs/tags/') && matrix.go == '1.27.x'
+      - name: Enforce ADR 0004 per-package coverage
+        if: matrix.go == '1.27.x'
         run: make coverage-check
 
   artifact:
