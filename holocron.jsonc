@@ -1,48 +1,33 @@
 {
-  "$schema": "https://holocron.so/holocron.json",
-  "siteId": "01KEZ00SXP7TY4DRWRTPRTBD0F",
-  "name": "ebook-mechanic-cli",
-  "disableEditButton": false,
-  "favicon": {
-    "light": "/favicon.svg",
-    "dark": "/favicon.svg"
+  // Editor autocomplete & validation (ignored at runtime)
+  "$schema": "https://holocron.so/docs.json",
+  "name": "My Docs",
+  "description": "Documentation for my project",
+  "colors": {
+    "primary": "#6366f1"
   },
   "logo": {
-    "light": "https://holocron.so/logo/dark.svg",
-    "dark": "https://holocron.so/logo/light.svg"
+    "light": "/logo-light.svg",
+    "dark": "/logo-dark.svg"
   },
-  "navbar": {
-    "links": [
+  "navigation": {
+    "tabs": [
       {
-        "label": "Home",
-        "href": "https://holocron.so",
-        "icon": "document"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Get Started",
-      "href": "https://holocron.so/login"
-    }
-  },
-  "footer": {
-    "socials": {
-      "twitter": "https://x.com/__morse",
-      "github": "https://github.com/remorses"
-    },
-    "links": [
-      {
-        "header": "Documentation",
-        "items": [
+        "tab": "Documentation",
+        "groups": [
           {
-            "label": "Holocron",
-            "href": "https://holocron.so"
+            "group": "Getting Started",
+            "pages": [
+              "index",
+              "quickstart"
+            ]
           }
         ]
+      },
+      {
+        "tab": "API Reference",
+        "openapi": "openapi.json"
       }
     ]
-  },
-  "domains": [
-    "ebook-mechanic-cli-vcz10894.holocronsites.com"
-  ]
+  }
 }
