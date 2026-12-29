@@ -20,5 +20,5 @@ includes recovery cases. Unfinished work has its own count. Display filters
 cannot turn a failed validation into a success.
 
 See [command output and exit status](CLI_REFERENCE.md) and the
-[library error reference](https://github.com/petergi/ebook-mechanic-lib/blob/v0.4.0/docs/ERROR_CODES.md).
+[library error reference](https://github.com/petergi/ebook-mechanic-lib/blob/v0.4.2/docs/ERROR_CODES.md).
 The actual report is authoritative for the specific book and library version.

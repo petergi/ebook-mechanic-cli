@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/x/ansi v0.11.3
 	github.com/fatih/color v1.18.0
-	github.com/petergi/ebook-mechanic-lib v0.4.0
+	github.com/petergi/ebook-mechanic-lib v0.4.2
 	github.com/schollz/progressbar/v3 v3.19.0
 	github.com/spf13/cobra v1.8.1
 	golang.org/x/sys v0.49.0
