@@ -127,10 +127,7 @@ func calculateViewportSize(height int, reportType string) int {
 		// Overhead: Title(2) + Status(5) + Gap(1) + Summary(9) + Border(2) + Help(5) = ~24
 		offset = 28
 	case "repair":
-		// Overhead: Title(2) + Status(5) + Border(2) + Help(5) = ~14 (plus actions content)
-		// Since repair doesn't use a viewport for actions currently, this just limits max size if we were to use it.
-		// For now we keep it safer.
-		offset = 20
+		return max(1, height-2-repairFrame.GetVerticalFrameSize())
 	default:
 		offset = 12
 	}
@@ -155,6 +152,7 @@ func (m ReportModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		m.viewportSize = calculateViewportSize(m.height, m.reportType)
 		styles.AdaptToTerminal(m.width, m.height)
+		m.clampRepairScroll()
 		return m, nil
 
 	case tea.KeyMsg:
@@ -166,6 +164,7 @@ func (m ReportModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "down", "j":
 			m.viewportTop++
+			m.clampRepairScroll()
 
 		case "1":
 			if m.reportType == "batch" {
@@ -256,6 +255,9 @@ func (m ReportModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case ReportSaveMsg:
+		if m.reportType == "repair" {
+			m.viewportTop = 0
+		}
 		if msg.Error != nil {
 			// Store error to display in UI
 			m.openAfterSave = false
@@ -286,6 +288,9 @@ func (m ReportModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case ReportOpenMsg:
+		if m.reportType == "repair" {
+			m.viewportTop = 0
+		}
 		// Show open errors (if any); otherwise we keep UI as-is
 		m.openError = msg.Error
 		m.openStatusShow = msg.Error != nil
@@ -415,170 +420,6 @@ func (m ReportModel) renderValidationReport() string {
 		parts = append(parts, "", openStatusLine)
 	}
 	parts = append(parts, helpBox)
-
-	content := lipgloss.JoinVertical(lipgloss.Left, parts...)
-
-	return lipgloss.Place(
-		m.width,
-		m.height,
-		lipgloss.Center,
-		lipgloss.Top,
-		content,
-	)
-}
-
-// renderRepairReport renders a repair result report
-func (m ReportModel) renderRepairReport() string {
-	if m.repairResult == nil {
-		return styles.RenderError("No repair result available")
-	}
-
-	title := styles.RenderTitle("🔧 Repair Report")
-
-	// Status in highlighted box
-	var statusText string
-	var statusColor lipgloss.AdaptiveColor
-	if m.repairResult.Success {
-		statusText = styles.IconCheck + "  Repair successful!"
-		if len(m.repairResult.ActionsApplied) == 0 {
-			statusText = styles.IconCheck + " Already valid, unchanged"
-		}
-		statusColor = styles.ColorSuccess
-		if m.repairResult.BackupPath != "" {
-			statusText += "\n\n" + "Backup created at:\n" + m.makeClickable(m.repairResult.BackupPath)
-		}
-	} else {
-		statusText = styles.IconCross + "  Repair failed"
-		statusColor = styles.ColorError
-		if m.repairResult.Error != nil {
-			statusText += "\n\n" + report.Plain(m.repairResult.Error.Error())
-		}
-	}
-
-	statusBox := lipgloss.NewStyle().
-		Foreground(statusColor).
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(statusColor).
-		Padding(1, 2).
-		Width(m.width - 8).
-		Render(statusText)
-
-	// Success or error message for save operation
-	var savedBox string
-	if m.saveStatusShow && m.savedReportPath != "" {
-		savedBox = lipgloss.NewStyle().
-			Foreground(styles.ColorSuccess).
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(styles.ColorSuccess).
-			Padding(0, 1).
-			Width(m.width - 8).
-			Render(fmt.Sprintf("%s Report saved to: %s", styles.IconCheck, m.makeClickable(m.savedReportPath)))
-	} else if m.saveStatusShow && m.saveError != nil {
-		savedBox = lipgloss.NewStyle().
-			Foreground(styles.ColorError).
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(styles.ColorError).
-			Padding(0, 1).
-			Width(m.width - 8).
-			Render(fmt.Sprintf("%s Error saving report: %v", styles.IconCross, report.Plain(fmt.Sprint(m.saveError))))
-	}
-
-	// Actions applied in a bordered box
-	var actionsBox string
-	if len(m.repairResult.ActionsApplied) > 0 {
-		var actionsList string
-		for _, action := range m.repairResult.ActionsApplied {
-			actionsList += styles.IconCheck + " " + report.Plain(action.Description) + "\n"
-		}
-
-		actionsBox = lipgloss.NewStyle().
-			Border(lipgloss.NormalBorder()).
-			BorderForeground(styles.ColorPrimary).
-			Padding(1, 2).
-			Width(m.width - 8).
-			Render(
-				lipgloss.JoinVertical(
-					lipgloss.Left,
-					styles.SubtitleStyle.Render("Actions Applied:"),
-					"",
-					actionsList,
-				),
-			)
-	}
-
-	validationBox := m.renderRepairValidationBox()
-
-	// Scrollable details view
-	var detailParts []string
-	detailParts = append(detailParts, statusBox)
-	if validationBox != "" {
-		detailParts = append(detailParts, "", validationBox)
-	}
-	if actionsBox != "" {
-		detailParts = append(detailParts, "", actionsBox)
-	}
-
-	detailsContent := strings.Join(detailParts, "\n")
-	lines := strings.Split(detailsContent, "\n")
-	start := m.viewportTop
-	end := m.viewportTop + m.viewportSize
-	if end > len(lines) {
-		end = len(lines)
-	}
-	if start >= len(lines) {
-		m.viewportTop = len(lines) - m.viewportSize
-		if m.viewportTop < 0 {
-			m.viewportTop = 0
-		}
-		start = m.viewportTop
-	}
-	visibleLines := lines[start:end]
-	detailsContent = strings.Join(visibleLines, "\n")
-
-	if len(lines) > m.viewportSize {
-		if m.viewportTop > 0 {
-			detailsContent = styles.MutedStyle.Render("↑ more ↑") + "\n" + detailsContent
-		}
-		if end < len(lines) {
-			detailsContent = detailsContent + "\n" + styles.MutedStyle.Render("↓ more ↓")
-		}
-	}
-
-	detailsBox := styles.BorderStyle.
-		Width(m.width - 8).
-		Height(m.viewportSize + 2).
-		Render(detailsContent)
-
-	// Help text
-	helpBox := lipgloss.NewStyle().
-		Foreground(styles.ColorMuted).
-		Border(lipgloss.NormalBorder(), true, false, false, false).
-		BorderForeground(styles.ColorMuted).
-		Padding(1, 2).
-		Width(m.width - 8).
-		Render(
-			styles.RenderKeyBinding("s", "save") + "  " +
-				styles.RenderKeyBinding("o", "open") + "  " +
-				styles.RenderKeyBinding("enter", "continue"),
-		)
-
-	saveStatusLine := m.renderSaveStatusLine()
-	openStatusLine := m.renderOpenStatusLine()
-
-	// Combine all parts
-	var parts []string
-	parts = append(parts, title)
-	if savedBox != "" {
-		parts = append(parts, "", savedBox)
-	}
-	parts = append(parts, "", detailsBox)
-	if saveStatusLine != "" {
-		parts = append(parts, "", saveStatusLine)
-	}
-	if openStatusLine != "" {
-		parts = append(parts, "", openStatusLine)
-	}
-	parts = append(parts, "", helpBox)
 
 	content := lipgloss.JoinVertical(lipgloss.Left, parts...)
 
@@ -1058,41 +899,6 @@ func (m ReportModel) renderOpenStatusLine() string {
 		return styles.ErrorStyle.Render(fmt.Sprintf("%s Error opening report: %v", styles.IconCross, report.Plain(fmt.Sprint(m.openError))))
 	}
 	return ""
-}
-
-func (m ReportModel) renderRepairValidationBox() string {
-	if m.repairReport == nil {
-		return ""
-	}
-
-	status := "Invalid"
-	statusStyle := styles.ErrorStyle
-	if m.repairReport.IsValid {
-		status = "Valid"
-		statusStyle = styles.SuccessStyle
-	}
-
-	headers := []string{"Metric", "Value"}
-	rows := [][]string{
-		{"Status", statusStyle.Render(status)},
-		{"Errors", fmt.Sprintf("%d", m.repairReport.ErrorCount())},
-		{"Warnings", fmt.Sprintf("%d", m.repairReport.WarningCount())},
-		{"Info", fmt.Sprintf("%d", m.repairReport.InfoCount())},
-	}
-
-	content := lipgloss.JoinVertical(
-		lipgloss.Left,
-		styles.SubtitleStyle.Render("Post-repair Validation"),
-		"",
-		styles.RenderTable(headers, rows),
-	)
-
-	return lipgloss.NewStyle().
-		Border(lipgloss.NormalBorder()).
-		BorderForeground(styles.ColorPrimary).
-		Padding(1, 2).
-		Width(m.width - 8).
-		Render(content)
 }
 
 func (m ReportModel) saveReport() (string, error) {

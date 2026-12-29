@@ -38,6 +38,17 @@ are treated as possible older backups. The progress summary counts these
 skips and the saved batch report lists the paths. Inspect any legitimate
 titles matching that pattern separately.
 
+For a single repair, the **Repair Report** wraps long paths and actions
+inside its border as you resize the terminal. If the report is taller than
+the window, use Up and Down to scroll one line at a time. The title shows
+the visible line range when space permits. Enlarge the window if you see a
+resize prompt.
+
+When a validation report is available, **Post-repair Validation** shows
+the result after a successful repair that changed the book. If the book
+was already valid or the repair failed, the heading is **Validation**.
+A failed repair also shows the backup path if a backup was retained.
+
 - Scroll with Up and Down. For single validation reports, the number keys 1–4 select all
   issues, errors, warnings and information. For batches the order is invalid,
   errored, valid and all.
