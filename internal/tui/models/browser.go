@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/petergi/ebook-mechanic-cli/internal/report"
 	"os"
 	"path/filepath"
 	"sort"
@@ -148,6 +149,14 @@ func (m BrowserModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.viewportTop = 0
 					m.loadDirectory()
 				} else {
+					if m.mode == BrowserModeMultiSelect {
+						if m.selectedFiles[item.Path] {
+							delete(m.selectedFiles, item.Path)
+						} else {
+							m.selectedFiles[item.Path] = true
+						}
+						return m, nil
+					}
 					// File selected, return message
 					return m, func() tea.Msg {
 						return FileSelectMsg{Path: item.Path}
@@ -182,6 +191,9 @@ func (m BrowserModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Toggle selection of current item
 			if m.selected >= 0 && m.selected < len(m.items) {
 				item := m.items[m.selected]
+				if item.IsDir {
+					return m, nil
+				}
 				if m.selectedFiles[item.Path] {
 					delete(m.selectedFiles, item.Path)
 				} else {
@@ -215,6 +227,7 @@ func (m BrowserModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					paths = append(paths, path)
 				}
 				return m, func() tea.Msg {
+					sort.Strings(paths)
 					return MultiFileSelectMsg{Paths: paths}
 				}
 			}
@@ -252,7 +265,7 @@ func (m BrowserModel) View() string {
 		BorderForeground(styles.ColorMuted).
 		Padding(0, 1).
 		Width(m.width - 8).
-		Render(m.currentDir)
+		Render(report.Plain(m.currentDir))
 
 	// Error message if any
 	var errorDisplay string
@@ -295,7 +308,7 @@ func (m BrowserModel) View() string {
 			}
 		}
 
-		line := checkbox + icon + " " + item.Name
+		line := checkbox + icon + " " + report.Plain(item.Name)
 		if item.IsDir {
 			line += "/"
 		}
@@ -431,6 +444,9 @@ func (m *BrowserModel) loadDirectory() {
 	var files []FileItem
 
 	for _, entry := range entries {
+		if !entry.IsDir() && !entry.Type().IsRegular() {
+			continue
+		}
 		name := entry.Name()
 
 		// Skip hidden files unless showHidden is true

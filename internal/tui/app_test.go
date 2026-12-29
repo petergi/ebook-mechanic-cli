@@ -1,10 +1,15 @@
 package tui
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/petergi/ebook-mechanic-cli/internal/operations"
@@ -179,16 +184,11 @@ func TestAppUpdateBrowser_DelegatesToBrowserModel(t *testing.T) {
 func TestAppUpdateSettings_Save(t *testing.T) {
 	app := NewApp()
 	app.state = StateSettings
-	app.settingsModel = models.NewSettingsModel(2, true, true, true, false, false, true, 80, 24)
+	app.settingsModel = models.NewSettingsModel(2, true, 80, 24)
 
 	model, _ := app.Update(models.SettingsSaveMsg{
-		Jobs:               6,
-		SkipValidation:     false,
-		NoBackup:           true,
-		Aggressive:         true,
-		RemoveSystemErrors: false,
-		MoveFailedRepairs:  false,
-		CleanupEmptyDirs:   true,
+		Jobs:       6,
+		Aggressive: true,
 	})
 	updated := model.(App)
 
@@ -198,11 +198,8 @@ func TestAppUpdateSettings_Save(t *testing.T) {
 	if updated.batchJobs != 6 {
 		t.Errorf("expected batch jobs 6, got %d", updated.batchJobs)
 	}
-	if updated.skipValidation {
-		t.Error("expected skipValidation false")
-	}
-	if !updated.noBackup {
-		t.Error("expected noBackup true")
+	if !updated.aggressive {
+		t.Error("expected aggressive repair enabled")
 	}
 }
 
@@ -268,31 +265,51 @@ func TestAppUpdateBrowser_StartRepair(t *testing.T) {
 	}
 }
 
+type batchTestLoop struct {
+	app    App
+	target string
+	result *operations.BatchResult
+}
+
+func (m *batchTestLoop) Init() tea.Cmd {
+	if m.app.activeAction == "repair" {
+		return func() tea.Msg { return models.FileSelectMsg{Path: m.target} }
+	}
+	return func() tea.Msg { return models.DirectorySelectMsg{Path: m.target} }
+}
+func (m *batchTestLoop) View() string { return "" }
+func (m *batchTestLoop) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if done, ok := msg.(models.OperationDoneMsg); ok {
+		if r, ok := done.Result.(operations.BatchResult); ok {
+			m.result = &r
+		}
+		return m, tea.Quit
+	}
+	a, c := m.app.Update(msg)
+	m.app = a.(App)
+	return m, c
+}
 func TestAppUpdateBrowser_StartBatch(t *testing.T) {
-	app := NewApp()
-	app.state = StateBrowser
-	app.activeAction = "batch-validate"
-
-	tempDir := t.TempDir()
-	filePath := filepath.Join(tempDir, "book.epub")
-	if err := os.WriteFile(filePath, []byte("test"), 0644); err != nil {
-		t.Fatalf("failed to write test file: %v", err)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	folder := t.TempDir()
+	data := []byte("not an EPUB")
+	file := filepath.Join(folder, "book.epub")
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
 	}
-
-	model, cmd := app.Update(models.DirectorySelectMsg{Path: filePath}) // Should trigger batch from DirectorySelectMsg
-	updated := model.(App)
-
-	if updated.state != StateProgress {
-		t.Errorf("expected state to be StateProgress, got %v", updated.state)
-	}
-
-	doneMsg := extractOperationDoneMsg(t, cmd)
-	result, ok := doneMsg.Result.(operations.BatchResult)
-	if !ok {
-		t.Fatalf("expected BatchResult, got %T", doneMsg.Result)
-	}
-	if result.Total != 1 {
-		t.Errorf("expected 1 file in batch result, got %d", result.Total)
+	for _, target := range []string{file, folder} {
+		m := &batchTestLoop{app: NewApp(), target: target}
+		m.app.state = StateBrowser
+		m.app.activeAction = "batch-validate"
+		m.app.width = 80
+		m.app.height = 24
+		p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(nil), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+		_, err := p.Run()
+		m.app.cancel()
+		if err != nil || m.result == nil || m.result.Total != 1 || len(m.result.Invalid) != 1 {
+			t.Fatalf("err=%v, result=%+v", err, m.result)
+		}
 	}
 }
 
@@ -588,7 +605,7 @@ func TestBatchProgressCmd(t *testing.T) {
 	ch := make(chan operations.ProgressUpdate, 1)
 	ch <- operations.ProgressUpdate{Completed: 1, Total: 1}
 
-	cmd := batchProgressCmd(ch)
+	cmd := batchProgressCmd(ch, 0)
 	msg := cmd()
 
 	updateMsg, ok := msg.(models.ProgressUpdateMsg)
@@ -623,5 +640,92 @@ func TestIsEbookFile(t *testing.T) {
 		if got != tt.expected {
 			t.Errorf("isEbookFile(%q) = %v, want %v", tt.path, got, tt.expected)
 		}
+	}
+}
+
+func TestTUIVerifiedRepair(t *testing.T) {
+	for _, action := range []string{"repair", "batch-repair"} {
+		dir := t.TempDir()
+		name := filepath.Join(dir, "book.pdf")
+		data, err := os.ReadFile("../operations/testdata/no_eof.pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		m := &batchTestLoop{app: NewApp(), target: dir}
+		if action == "repair" {
+			m.target = name
+		}
+		m.app.state = StateBrowser
+		m.app.activeAction = action
+		m.app.width = 80
+		m.app.height = 24
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		_, err = tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(nil), tea.WithoutRenderer(), tea.WithoutSignalHandler()).Run()
+		cancel()
+		m.app.cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyFixture(t, name, data)
+	}
+}
+
+func verifyFixture(t *testing.T, name string, orig []byte) bool {
+	t.Helper()
+	_, checked := reflect.TypeOf(ebmlib.RepairOptions{}).MethodByName("RepairTo")
+	enabled := checked && runtime.GOOS == "darwin"
+	data, err := os.ReadFile(name)
+	if err != nil || bytes.Equal(data, orig) == enabled {
+		t.Fatalf("enabled=%t: unexpected book, %v", enabled, err)
+	}
+	backups, err := filepath.Glob(filepath.Join(filepath.Dir(name), ".ebm", "backups", "*", "book.pdf"))
+	if enabled {
+		if err != nil || len(backups) != 1 {
+			t.Fatal(backups, err)
+		}
+		b, e := os.ReadFile(backups[0])
+		if e != nil || !bytes.Equal(b, orig) {
+			t.Fatal("wrong backup")
+		}
+	}
+	return enabled
+}
+
+func TestFreshRunAfterCancellation(t *testing.T) {
+	a := NewApp()
+	a.begin()
+	id := a.runID
+	updated, _ := a.Update(models.OperationCancelMsg{RunID: id})
+	a = updated.(App)
+	if a.ctx.Err() == nil || !a.stopping || a.state != StateProgress {
+		t.Fatal("returned before join")
+	}
+	updated, _ = a.Update(models.OperationDoneMsg{RunID: id, Result: operations.BatchResult{Total: 1}})
+	a = updated.(App)
+	a.begin()
+	defer a.cancel()
+	updated, _ = a.Update(models.OperationDoneMsg{RunID: id, Result: &ebmlib.ValidationReport{IsValid: true}})
+	a = updated.(App)
+	if a.ctx.Err() != nil || a.state != StateProgress || !a.running {
+		t.Fatal("stale result poisoned the next operation")
+	}
+}
+
+func TestCalibreRescanIgnoresOldResult(t *testing.T) {
+	dir := t.TempDir()
+	m, _ := NewApp().startCalibreCleanup(dir)
+	a := m.(App)
+	id := a.runID
+	m, _ = a.Update(models.BackToMenuMsg{})
+	a = m.(App)
+	m, _ = a.startCalibreCleanup(dir)
+	a = m.(App)
+	defer a.cancel()
+	m, _ = a.Update(models.CalibreScanCompleteMsg{RunID: id, Result: &models.CalibreScanResult{LibraryPath: dir}})
+	if m.(App).calibreModel.GetScanResult() != nil {
+		t.Fatal("accepted stale scan of the same path")
 	}
 }

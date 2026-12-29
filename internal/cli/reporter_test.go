@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/petergi/ebook-mechanic-cli/internal/operations"
 	"github.com/petergi/ebook-mechanic-lib/pkg/ebmlib"
@@ -246,5 +250,86 @@ func TestWriteBatchRepairReport(t *testing.T) {
 	err := WriteBatchRepairReport(result, opts)
 	if err != nil {
 		t.Errorf("WriteBatchRepairReport failed: %v", err)
+	}
+}
+
+func TestFilterAndOutputBoundaries(t *testing.T) {
+	r := &ebmlib.ValidationReport{FilePath: "a\x1b[31m\n<script>[x](bad).epub", Metadata: map[string]interface{}{"title": "retained"}, ValidationTime: time.Now(), Errors: []ebmlib.ValidationError{{Message: "first"}, {Message: "second"}}}
+	batch := operations.AggregateResults([]operations.Result{{FilePath: r.FilePath, Report: r}, {FilePath: "e", Error: errors.New("read failure")}}, time.Second, operations.OperationValidate)
+	opts, err := NewReportOptions(&RootFlags{Format: "json", MaxErrors: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := opts.filteredBatch(&batch)
+	got := b.Invalid[0].Report
+	if len(got.Errors) != 1 || len(r.Errors) != 2 || got.Metadata["title"] != "retained" || !got.ValidationTime.Equal(r.ValidationTime) {
+		t.Fatal(got)
+	}
+	out := opts.Formatter.FormatBatchValidation(b, false)
+	if !json.Valid([]byte(out)) || !strings.Contains(out, "read failure") || strings.Contains(out, "second") {
+		t.Fatal(out)
+	}
+	for _, format := range []OutputFormat{FormatMarkdown, FormatText} {
+		f := NewFormatter(format, false)
+		out = f.FormatValidation(r) + f.FormatBatchValidation(b, false)
+		if strings.Contains(out, "\x1b") || strings.Contains(out, "\n<script>") || format == FormatMarkdown && strings.Contains(out, "[x](bad)") {
+			t.Fatal(out)
+		}
+	}
+}
+func TestRejectBadBatchOptions(t *testing.T) {
+	for _, args := range [][]string{{"--jobs", "0"}, {"--jobs", "65"}, {"--timeout", "-1"}, {"--timeout", "0"}, {"--timeout", "9223372036854775807"}, {"--progress", "bad"}, {"--ignore", "["}, {"--ext", "txt"}, {"--max-depth", "-2"}} {
+		cmd := NewRootCmd()
+		cmd.SetArgs(append([]string{"batch", "validate", "../operations/testdata"}, args...))
+		if err := cmd.Execute(); err == nil || errors.Is(err, errUnsuccessful) {
+			t.Error(args, err)
+		}
+	}
+}
+
+func TestBatchJSONV2(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "results.json")
+	cmd := NewRootCmd()
+	cmd.SetArgs([]string{"batch", "validate", "../operations/testdata", "--jobs", "1", "--continue-on-error=false", "--format", "json", "--json-version", "2", "-o", output})
+	if err := cmd.Execute(); !errors.Is(err, errUnsuccessful) {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Planned, Successful, Failed, Unfinished int
+		Files                                   []fileV2
+	}
+	if err = json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Planned != 5 || got.Successful != 1 || got.Failed != 1 || got.Unfinished != 3 || len(got.Files) != 5 || got.Files[4].Status != "skipped" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestShorthandDirectory(t *testing.T) {
+	dir := t.TempDir()
+	data, err := os.ReadFile("../operations/testdata/minimal.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "book.epub"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{dir}, {"batch", "validate", dir}} {
+		output := filepath.Join(t.TempDir(), "summary.json")
+		cmd := NewRootCmd()
+		cmd.SetArgs(append(args, "--format", "json", "-o", output))
+		if err = cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Total, Successful int }
+		data, err := os.ReadFile(output)
+		if err != nil || json.Unmarshal(data, &got) != nil || got.Total != 1 || got.Successful != 1 {
+			t.Fatal(got, err)
+		}
 	}
 }

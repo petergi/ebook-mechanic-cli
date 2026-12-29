@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded for in-place repair by [ADR 0008](0008-verified-repair.md).
 
 ## Context
 

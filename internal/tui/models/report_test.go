@@ -2,7 +2,6 @@ package models
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -629,6 +628,7 @@ func TestNewBatchReportModel(t *testing.T) {
 }
 
 func TestReportModel_Update_SaveReport_Validation(t *testing.T) {
+	t.Chdir(t.TempDir())
 	report := &ebmlib.ValidationReport{FilePath: "test.epub"}
 	m := NewReportModel(report, 80, 24)
 
@@ -638,10 +638,10 @@ func TestReportModel_Update_SaveReport_Validation(t *testing.T) {
 	if saveMsg.Error != nil {
 		t.Errorf("Save validation failed: %v", saveMsg.Error)
 	}
-	_ = os.RemoveAll("reports")
 }
 
 func TestReportModel_Update_SaveReport_Repair(t *testing.T) {
+	t.Chdir(t.TempDir())
 	result := &ebmlib.RepairResult{Success: true}
 	m := NewRepairReportModel(result, 80, 24)
 
@@ -651,10 +651,10 @@ func TestReportModel_Update_SaveReport_Repair(t *testing.T) {
 	if saveMsg.Error != nil {
 		t.Errorf("Save repair failed: %v", saveMsg.Error)
 	}
-	_ = os.RemoveAll("reports")
 }
 
 func TestReportModel_Update_SaveReport_Batch(t *testing.T) {
+	t.Chdir(t.TempDir())
 	result := &operations.BatchResult{Total: 1, Valid: []operations.Result{{FilePath: "v.epub"}}}
 	m := NewBatchReportModel(result, 80, 24)
 
@@ -664,7 +664,6 @@ func TestReportModel_Update_SaveReport_Batch(t *testing.T) {
 	if saveMsg.Error != nil {
 		t.Errorf("Save batch failed: %v", saveMsg.Error)
 	}
-	_ = os.RemoveAll("reports")
 }
 
 func TestReportModel_View_Batch_Filters(t *testing.T) {
@@ -746,6 +745,7 @@ func TestReportSaveMsg(t *testing.T) {
 }
 
 func TestReportModel_Update_SaveReport_Validation_WithErrors(t *testing.T) {
+	t.Chdir(t.TempDir())
 	report := &ebmlib.ValidationReport{
 		FilePath: "test.epub",
 		IsValid:  false,
@@ -759,7 +759,6 @@ func TestReportModel_Update_SaveReport_Validation_WithErrors(t *testing.T) {
 	if saveMsg.Error != nil {
 		t.Errorf("Save validation with errors failed: %v", saveMsg.Error)
 	}
-	_ = os.RemoveAll("reports")
 }
 
 func TestReportModel_Update_ReportSaveMsg(t *testing.T) {

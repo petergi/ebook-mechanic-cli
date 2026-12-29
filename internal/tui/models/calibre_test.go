@@ -1,6 +1,7 @@
 package models
 
 import (
+	tea "github.com/charmbracelet/bubbletea"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,11 +29,7 @@ func TestCalibreModel_GetScanResult(t *testing.T) {
 
 func TestScanCalibreLibrary(t *testing.T) {
 	// Create a temp Calibre-like library structure
-	tmpDir, err := os.MkdirTemp("", "calibre-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	// Create author directory
 	authorDir := filepath.Join(tmpDir, "Test Author")
@@ -90,83 +87,9 @@ func TestScanCalibreLibrary(t *testing.T) {
 	}
 }
 
-func TestCleanupCalibreLibrary(t *testing.T) {
-	// Create a temp Calibre-like library structure
-	tmpDir, err := os.MkdirTemp("", "calibre-cleanup-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	// Create author directory
-	authorDir := filepath.Join(tmpDir, "Test Author")
-	if err := os.MkdirAll(authorDir, 0755); err != nil {
-		t.Fatalf("failed to create author dir: %v", err)
-	}
-
-	// Create first orphan book with only metadata (no ebook)
-	orphanBook1 := filepath.Join(authorDir, "Orphan Book 1 (456)")
-	if err := os.MkdirAll(orphanBook1, 0755); err != nil {
-		t.Fatalf("failed to create book dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(orphanBook1, "metadata.opf"), []byte("<opf/>"), 0644); err != nil {
-		t.Fatalf("failed to create opf: %v", err)
-	}
-
-	// Create second orphan book by the same author
-	orphanBook2 := filepath.Join(authorDir, "Orphan Book 2 (789)")
-	if err := os.MkdirAll(orphanBook2, 0755); err != nil {
-		t.Fatalf("failed to create book dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(orphanBook2, "metadata.opf"), []byte("<opf/>"), 0644); err != nil {
-		t.Fatalf("failed to create opf: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(orphanBook2, "cover.jpg"), []byte("fake"), 0644); err != nil {
-		t.Fatalf("failed to create cover: %v", err)
-	}
-
-	// Scan the library first
-	result := ScanCalibreLibrary(tmpDir, nil)
-
-	if len(result.BooksWithoutFiles) != 2 {
-		t.Errorf("expected 2 books without files, got %d", len(result.BooksWithoutFiles))
-	}
-
-	// Run cleanup
-	cleanedDirs, cleanedFiles, err := CleanupCalibreLibrary(result)
-	if err != nil {
-		t.Fatalf("cleanup failed: %v", err)
-	}
-
-	if len(cleanedFiles) != 3 {
-		t.Errorf("expected 3 files to be cleaned (2 metadata.opf + 1 cover.jpg), got %d", len(cleanedFiles))
-	}
-	// Should clean up: 2 book dirs + 1 author dir = 3 dirs
-	if len(cleanedDirs) != 3 {
-		t.Errorf("expected 3 directories to be cleaned (2 book dirs + 1 author dir), got %d", len(cleanedDirs))
-	}
-
-	// Verify the orphan book directories were removed
-	if _, err := os.Stat(orphanBook1); !os.IsNotExist(err) {
-		t.Error("orphan book 1 directory should have been removed")
-	}
-	if _, err := os.Stat(orphanBook2); !os.IsNotExist(err) {
-		t.Error("orphan book 2 directory should have been removed")
-	}
-
-	// Verify the author directory was also removed (since all books are gone)
-	if _, err := os.Stat(authorDir); !os.IsNotExist(err) {
-		t.Error("author directory should have been removed when all books are gone")
-	}
-}
-
 func TestScanCalibreLibrary_EmptyAuthors(t *testing.T) {
 	// Create a temp Calibre-like library structure
-	tmpDir, err := os.MkdirTemp("", "calibre-empty-authors-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	// Create an author with books
 	authorWithBooks := filepath.Join(tmpDir, "Author With Books")
@@ -205,64 +128,41 @@ func TestScanCalibreLibrary_EmptyAuthors(t *testing.T) {
 	if result.TotalBooks != 1 {
 		t.Errorf("expected 1 book, got %d", result.TotalBooks)
 	}
-	// Both empty authors should be detected (even one with loose files but no book subfolders)
-	if len(result.EmptyAuthors) != 2 {
-		t.Errorf("expected 2 empty authors, got %d", len(result.EmptyAuthors))
-	}
-}
-
-func TestCleanupCalibreLibrary_EmptyAuthors(t *testing.T) {
-	// Create a temp Calibre-like library structure
-	tmpDir, err := os.MkdirTemp("", "calibre-cleanup-empty-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	// Create an author with books (should not be touched)
-	authorWithBooks := filepath.Join(tmpDir, "Author With Books")
-	if err := os.MkdirAll(authorWithBooks, 0755); err != nil {
-		t.Fatalf("failed to create author dir: %v", err)
-	}
-	bookDir := filepath.Join(authorWithBooks, "Some Book (123)")
-	if err := os.MkdirAll(bookDir, 0755); err != nil {
-		t.Fatalf("failed to create book dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(bookDir, "test.epub"), []byte("fake"), 0644); err != nil {
-		t.Fatalf("failed to create epub: %v", err)
-	}
-
-	// Create an empty author directory
-	emptyAuthor := filepath.Join(tmpDir, "Empty Author")
-	if err := os.MkdirAll(emptyAuthor, 0755); err != nil {
-		t.Fatalf("failed to create empty author dir: %v", err)
-	}
-
-	// Scan the library first
-	result := ScanCalibreLibrary(tmpDir, nil)
-
+	// Loose files disqualify an author directory.
 	if len(result.EmptyAuthors) != 1 {
 		t.Errorf("expected 1 empty author, got %d", len(result.EmptyAuthors))
 	}
+}
 
-	// Run cleanup
-	cleanedDirs, _, err := CleanupCalibreLibrary(result)
-	if err != nil {
-		t.Fatalf("cleanup failed: %v", err)
+func TestCalibreReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	book := filepath.Join(dir, "author", "title")
+	if err := os.MkdirAll(book, 0700); err != nil {
+		t.Fatal(err)
 	}
-
-	// Should clean up the empty author directory
-	if len(cleanedDirs) != 1 {
-		t.Errorf("expected 1 directory to be cleaned, got %d", len(cleanedDirs))
+	for _, name := range []string{"notes.docx", "cover.jpg", ".hidden", "title.mobi"} {
+		if err := os.WriteFile(filepath.Join(book, name), []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-
-	// Verify the empty author directory was removed
-	if _, err := os.Stat(emptyAuthor); !os.IsNotExist(err) {
-		t.Error("empty author directory should have been removed")
+	result := ScanCalibreLibrary(dir, nil)
+	if len(result.BooksWithoutFiles) != 0 || len(result.Warnings) != 1 {
+		t.Fatal(result)
 	}
-
-	// Verify the author with books is still there
-	if _, err := os.Stat(authorWithBooks); os.IsNotExist(err) {
-		t.Error("author with books should NOT have been removed")
+	m := NewCalibreModel(dir, 80, 24)
+	model, _ := m.Update(CalibreScanCompleteMsg{Result: &CalibreScanResult{LibraryPath: "elsewhere"}})
+	if model.(CalibreModel).scanResult != nil {
+		t.Fatal("stale scan")
+	}
+	model, _ = m.Update(CalibreScanCompleteMsg{Result: result})
+	for _, key := range "cy" {
+		var cmd tea.Cmd
+		model, cmd = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+		if cmd != nil {
+			t.Fatal("unexpected cleanup command")
+		}
+	}
+	if entries, err := os.ReadDir(book); err != nil || len(entries) != 4 {
+		t.Fatal("changed folder")
 	}
 }

@@ -1,96 +1,88 @@
-# CLI Reference
+# Command guide
 
-The CLI is a terminal UI. Most actions are driven by the on-screen menu and key
-bindings.
+Use the local binary produced by the [build instructions](../README.md).
+The following commands read generated test books. The batch example returns
+status 1 because the test folder deliberately includes invalid books.
 
-## Binary
+~~~sh
+./build/ebm validate internal/operations/testdata/minimal.epub --format json
+./build/ebm validate - --type epub < internal/operations/testdata/minimal.epub
+./build/ebm batch validate internal/operations/testdata --format json --json-version 2
+./build/ebm repair --help
+./build/ebm batch repair --help
+~~~
 
-```sh
-ebm-cli
-```
+## Validation and repair
 
-## Install
+The validate and repair commands each take one book. A lone book path means
+validate. A directory means recursive batch validation. Use a single dash and
+the type option for standard input. Accepted types are epub and pdf.
+Standard input is streamed to a private temporary file. Inputs are limited to
+256 MiB, with declared EPUB sizes of at most 64 MiB per member and 512 MiB total.
 
-```sh
-make install-cli
-```
+Repair always verifies the candidate and protects the original. Validation-only
+builds return an error for repair. An already valid book is unchanged. An
+unresolved book, incomplete action list or failed verification cannot be published.
+The backup base selected by --backup-dir must be on the source volume.
+Use --aggressive only after deciding that missing content is an acceptable risk.
+See [recovery](adr/0008-verified-repair.md).
 
-To uninstall:
+## Batch selection and scheduling
 
-```sh
-make uninstall-cli
-```
+The batch validate and batch repair commands each accept one directory.
 
-## Common Flow
+| Option | Behavior |
+| --- | --- |
+| --recursive | Enabled by default. Set to false for direct children. |
+| --max-depth | A direct child is depth 1. The default of -1 has no depth limit. |
+| --ext | Restrict to epub or pdf, case insensitive, with or without a dot. |
+| --ignore | Match a shell pattern against a basename or root-relative path. Quote globs for the shell. |
+| --jobs | Request 1–64 workers. Defaults to available Go parallelism capped at 64. The file count and estimated memory budget limit active work. |
+| --timeout | Positive seconds per file. Validation defaults to 30 and repair to 60. Blocking library calls may finish later. |
+| --continue-on-error | Defaults to true. False stops admission after a failure. Work already running is reconciled. |
+| --progress | auto uses a terminal bar, simple prints updates to standard error, none suppresses progress. |
+| --summary-only | Omit detailed book reports. Version 2 retains repair recovery paths. |
 
-1. Launch the CLI.
-2. Pick an operation (Validate, Repair, Batch).
-3. Select a file or directory.
-4. Review results.
+Discovery skips hidden descendants, links, reports, INVALID and .ebm directories.
+Directory repair also skips names ending in _original before the extension.
+Review a legitimate title with that suffix separately. An unreadable scan,
+an empty selection or malformed options cannot start a batch repair.
 
-## Key Bindings
+## Reports
 
-- `↑/↓` or `j/k`: move selection
-- `enter`: select
-- `esc`: back
-- `ctrl+c`: quit
+Select text, json or markdown with --format. Standard output is the default.
+The --output option reserves a new .txt, .md, .markdown or .json report.
+Its extension does not select the format. The flags --min-severity, --severity
+and --max-errors filter displayed issues. Explicit severities take precedence.
+Zero means no error limit. Filtering leaves the overall verdict intact.
+The --verbose flag adds run details to standard error.
 
-## Repair Options
+Batch JSON defaults to the legacy layout. With --format json and --json-version 2,
+the files array is ordered by path. The counts successful, failed and unfinished
+sum to planned. Unfinished includes skipped and cancelled. Individual status
+values are valid, unchanged, repaired, invalid, manual_required, failed, cancelled,
+skipped and recovery_required. Duration is measured in milliseconds. A row can
+carry a diagnostic, backup, actions, validation and issue counts before and after
+filtering. A scan failure returns an error before file outcomes are available.
 
-Repairs run in-place. Backups are created by default.
+Status 0 means all requested processing and reporting succeeded. Status 1
+includes invalid books, unsupported operations, interruptions and reporting
+failures. After a report failure inspect the listed recovery locations before
+doing anything else.
 
-- `--no-backup`: repair in place without creating backups.
-- `--backup-dir`: directory for `_original` backups.
-- `--skip-validation`: skips the post-repair validation pass for faster repairs.
-- `--aggressive`: enable aggressive repairs that may drop content or reorder sections.
+## Reversible quarantine on macOS
 
-## Batch Flags
+The quarantine command reviews one folder. Pass --unmanaged only for a folder
+outside any managed collection. A detected Calibre database blocks the operation.
+The folder may contain only regular, singly linked cover.jpg, cover.jpeg,
+cover.png and metadata.opf files. A completely empty folder needs --empty.
+A link, extra entry, unreadable file or nested directory blocks the move.
 
-### Performance Options
-
-- `--jobs N`: number of concurrent workers for batch operations.
-- `--progress`: progress display mode (`auto`, `simple`, `none`).
-- `--summary-only`: only display summary statistics.
-
-### Processing Options
-
-- `--no-backup`: repair in place without creating backups.
-- `--aggressive`: enable aggressive repairs for batch runs.
-- `--skip-validation`: skip post-repair validation for faster processing.
-
-### Discovery Options
-
-- `--recursive, -r`: process subdirectories recursively [default: true].
-- `--max-depth`: maximum directory depth (-1 = unlimited).
-- `--ext`: file extensions to include (e.g., `--ext .epub`).
-- `--ignore`: glob patterns to exclude from processing.
-
-### Cleanup Options
-
-Control automatic file and directory cleanup after batch operations:
-
-- `--remove-system-errors`: automatically delete files with system errors (IO errors, corrupt archives, permission denied). These files are typically unrecoverable and clutter the library.
-- `--move-failed-repairs`: move unrepairable files to an `INVALID` subfolder instead of leaving them in place.
-- `--cleanup-empty-dirs`: remove empty parent directories and Calibre metadata-only folders (directories with only `cover.jpg`, `metadata.opf`, etc. but no ebook files) [default: true].
-
-### Cleanup Example
-
-```bash
-# Full cleanup mode for a Calibre library
-ebm batch repair ~/Books/Calibre \
-  --remove-system-errors \
-  --move-failed-repairs \
-  --cleanup-empty-dirs \
-  --jobs 8
-```
-
-This will process the library and automatically:
-
-1. Remove files with system-level errors
-2. Move failed repairs to `INVALID/` folder
-3. Clean up empty directories and Calibre metadata folders
-4. Record all actions in the batch report with an "Options" section
-
-## Notes
-
-Batch operations currently run validation across all matching files.
+Without --apply the command only prints a preview. With --apply it prints
+the exact paths and a fresh phrase. Type that phrase in the same session
+to approve. The tool rechecks the folder, then moves it intact under the same
+parent in .ebm/quarantine. No parent is removed. Keep the printed path and
+the hidden journal together. Use the quarantine command on that stored path
+with --unmanaged and --restore to review undo. Include --empty again if needed.
+Restoring requires its own --apply and fresh approval. A changed folder or
+occupied destination stops the move. Keep other applications closed throughout.

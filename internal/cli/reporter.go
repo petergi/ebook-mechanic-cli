@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/petergi/ebook-mechanic-cli/internal/report"
 	"os"
 	"strings"
 
@@ -73,11 +74,11 @@ func (f *SeverityFilter) FilterReport(report *ebmlib.ValidationReport) *ebmlib.V
 		return nil
 	}
 
-	filtered := &ebmlib.ValidationReport{
-		FilePath: report.FilePath,
-		IsValid:  report.IsValid,
-	}
-
+	copyReport := *report
+	filtered := &copyReport
+	filtered.Errors = nil
+	filtered.Warnings = nil
+	filtered.Info = nil
 	// Apply filters
 	errorCount := 0
 
@@ -122,10 +123,12 @@ func (f *SeverityFilter) shouldInclude(sev Severity) bool {
 
 // ReportOptions contains options for report generation
 type ReportOptions struct {
+	Version      int
 	Format       OutputFormat
 	Formatter    Formatter
 	Filter       *SeverityFilter
 	OutputPath   string
+	destination  *os.File
 	ColorEnabled bool
 	Verbose      bool
 	SummaryOnly  bool
@@ -133,6 +136,9 @@ type ReportOptions struct {
 
 // NewReportOptions creates report options from flags
 func NewReportOptions(flags *RootFlags) (*ReportOptions, error) {
+	if flags.MaxErrors < 0 {
+		return nil, fmt.Errorf("max-errors cannot be negative")
+	}
 	format, err := ParseFormat(flags.Format)
 	if err != nil {
 		return nil, err
@@ -172,12 +178,7 @@ func WriteReport(report *ebmlib.ValidationReport, opts *ReportOptions) error {
 	// Format the report
 	content := opts.Formatter.FormatValidation(filtered)
 
-	// Write to file or stdout
-	if opts.OutputPath != "" {
-		return os.WriteFile(opts.OutputPath, []byte(content), 0644)
-	}
-
-	return WriteOutput(os.Stdout, content)
+	return opts.write(content)
 }
 
 // WriteRepairReport writes a formatted repair result
@@ -195,12 +196,7 @@ func WriteRepairReport(result *ebmlib.RepairResult, report *ebmlib.ValidationRep
 	// Format the repair result
 	content := opts.Formatter.FormatRepair(result, filtered)
 
-	// Write to file or stdout
-	if opts.OutputPath != "" {
-		return os.WriteFile(opts.OutputPath, []byte(content), 0644)
-	}
-
-	return WriteOutput(os.Stdout, content)
+	return opts.write(content)
 }
 
 // WriteBatchValidationReport writes a formatted batch validation result
@@ -209,15 +205,13 @@ func WriteBatchValidationReport(result *operations.BatchResult, opts *ReportOpti
 		return fmt.Errorf("no batch result to write")
 	}
 
-	// Format the batch result
-	content := opts.Formatter.FormatBatchValidation(result, opts.SummaryOnly)
-
-	// Write to file or stdout
-	if opts.OutputPath != "" {
-		return os.WriteFile(opts.OutputPath, []byte(content), 0644)
+	if opts.Version == 2 {
+		return opts.writeV2(result)
 	}
+	// Format the batch result
+	content := opts.Formatter.FormatBatchValidation(opts.filteredBatch(result), opts.SummaryOnly)
 
-	return WriteOutput(os.Stdout, content)
+	return opts.write(content)
 }
 
 // WriteBatchRepairReport writes a formatted batch repair result
@@ -226,13 +220,61 @@ func WriteBatchRepairReport(result *operations.BatchResult, opts *ReportOptions)
 		return fmt.Errorf("no batch result to write")
 	}
 
-	// Format the batch result
-	content := opts.Formatter.FormatBatchRepair(result, opts.SummaryOnly)
-
-	// Write to file or stdout
-	if opts.OutputPath != "" {
-		return os.WriteFile(opts.OutputPath, []byte(content), 0644)
+	if opts.Version == 2 {
+		return opts.writeV2(result)
 	}
+	// Format the batch result
+	content := opts.Formatter.FormatBatchRepair(opts.filteredBatch(result), opts.SummaryOnly)
 
-	return WriteOutput(os.Stdout, content)
+	return opts.write(content)
+}
+
+// Reserve before the first mutation and retain the open handle through delivery.
+func (o *ReportOptions) reserve() error {
+	if o.OutputPath == "" || o.destination != nil {
+		return nil
+	}
+	f, err := report.Create(o.OutputPath)
+	if err != nil {
+		return err
+	}
+	o.destination = f
+	return nil
+}
+func (o *ReportOptions) close() {
+	if o.destination != nil {
+		_ = o.destination.Close()
+		o.destination = nil
+	}
+}
+func (o *ReportOptions) write(content string) error {
+	if o.OutputPath == "" {
+		return WriteOutput(os.Stdout, content)
+	}
+	if err := o.reserve(); err != nil {
+		return err
+	}
+	f := o.destination
+	o.destination = nil
+	return report.Write(f, content)
+}
+
+func (o *ReportOptions) filteredBatch(b *operations.BatchResult) *operations.BatchResult {
+	if o.SummaryOnly || o.Filter == nil {
+		return b
+	}
+	copyBatch := *b
+	for _, group := range []*[]operations.Result{&copyBatch.Valid, &copyBatch.Invalid, &copyBatch.Errored, &copyBatch.Successful, &copyBatch.Failed} {
+		rows := append([]operations.Result{}, (*group)...)
+		for i, r := range rows {
+			rows[i].Report = o.Filter.FilterReport(r.Report)
+			if r.Repair != nil {
+				repair := *r.Repair
+				repair.Report = o.Filter.FilterReport(repair.Report)
+				rows[i].Repair = &repair
+			}
+		}
+		*group = rows
+	}
+	return &copyBatch
 }

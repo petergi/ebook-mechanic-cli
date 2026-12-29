@@ -57,8 +57,8 @@ func NewMenuModel() MenuModel {
 				Action:      "batch-repair",
 			},
 			{
-				Label:       "Calibre Library Cleanup",
-				Description: "Find orphaned metadata and missing ebooks",
+				Label:       "Calibre Library Scan",
+				Description: "Inspect metadata and missing ebooks without changing the library",
 				Action:      "calibre-cleanup",
 			},
 			{

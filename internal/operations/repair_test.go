@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ func TestRepairOperation_Preview_UnsupportedType(t *testing.T) {
 	}
 
 	expectedMsg := "unsupported file type"
-	if err != nil && err.Error()[:len(expectedMsg)] != expectedMsg {
+	if err != nil && !strings.HasPrefix(err.Error(), expectedMsg) {
 		t.Errorf("Expected error message to start with '%s', got '%s'", expectedMsg, err.Error())
 	}
 }
@@ -73,7 +74,7 @@ func TestRepairOperation_Preview_EPUB_Extension(t *testing.T) {
 	preview, err := op.Preview(testFile)
 
 	// Should not fail with "unsupported file type"
-	if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+	if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 		t.Error("EPUB file should not be rejected as unsupported")
 	}
 	_ = preview
@@ -88,7 +89,7 @@ func TestRepairOperation_Preview_PDF_Extension(t *testing.T) {
 	preview, err := op.Preview(testFile)
 
 	// Should not fail with "unsupported file type"
-	if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+	if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 		t.Error("PDF file should not be rejected as unsupported")
 	}
 	_ = preview
@@ -115,7 +116,7 @@ func TestRepairOperation_Preview_CaseInsensitiveExtension(t *testing.T) {
 			_, err := op.Preview(testFile)
 
 			// Should not fail with "unsupported file type"
-			if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+			if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 				t.Errorf("File '%s' should not be rejected as unsupported", tt.filename)
 			}
 		})
@@ -133,7 +134,7 @@ func TestRepairOperation_Execute_UnsupportedType(t *testing.T) {
 	}
 
 	expectedMsg := "unsupported file type"
-	if err != nil && err.Error()[:len(expectedMsg)] != expectedMsg {
+	if err != nil && !strings.HasPrefix(err.Error(), expectedMsg) {
 		t.Errorf("Expected error message to start with '%s', got '%s'", expectedMsg, err.Error())
 	}
 }
@@ -173,7 +174,7 @@ func TestRepairOperation_Execute_EPUB_Extension(t *testing.T) {
 	result, err := op.Execute(testFile)
 
 	// Should not fail with "unsupported file type"
-	if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+	if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 		t.Error("EPUB file should not be rejected as unsupported")
 	}
 	_ = result
@@ -188,7 +189,7 @@ func TestRepairOperation_Execute_PDF_Extension(t *testing.T) {
 	result, err := op.Execute(testFile)
 
 	// Should not fail with "unsupported file type"
-	if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+	if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 		t.Error("PDF file should not be rejected as unsupported")
 	}
 	_ = result
@@ -215,7 +216,7 @@ func TestRepairOperation_Execute_CaseInsensitiveExtension(t *testing.T) {
 			_, err := op.Execute(testFile)
 
 			// Should not fail with "unsupported file type"
-			if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+			if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 				t.Errorf("File '%s' should not be rejected as unsupported", tt.filename)
 			}
 		})
@@ -234,7 +235,7 @@ func TestRepairOperation_ExecuteWithPreview_UnsupportedType(t *testing.T) {
 	}
 
 	expectedMsg := "unsupported file type"
-	if err != nil && err.Error()[:len(expectedMsg)] != expectedMsg {
+	if err != nil && !strings.HasPrefix(err.Error(), expectedMsg) {
 		t.Errorf("Expected error message to start with '%s', got '%s'", expectedMsg, err.Error())
 	}
 }
@@ -250,7 +251,7 @@ func TestRepairOperation_ExecuteWithPreview_EPUB_Extension(t *testing.T) {
 	result, err := op.ExecuteWithPreview(testFile, preview, outputFile)
 
 	// Should not fail with "unsupported file type"
-	if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+	if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 		t.Error("EPUB file should not be rejected as unsupported")
 	}
 	_ = result
@@ -267,7 +268,7 @@ func TestRepairOperation_ExecuteWithPreview_PDF_Extension(t *testing.T) {
 	result, err := op.ExecuteWithPreview(testFile, preview, outputFile)
 
 	// Should not fail with "unsupported file type"
-	if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+	if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 		t.Error("PDF file should not be rejected as unsupported")
 	}
 	_ = result
@@ -297,7 +298,7 @@ func TestRepairOperation_ExecuteWithPreview_CaseInsensitiveExtension(t *testing.
 			_, err := op.ExecuteWithPreview(testFile, preview, outputFile)
 
 			// Should not fail with "unsupported file type"
-			if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+			if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 				t.Errorf("File '%s' should not be rejected as unsupported", tt.filename)
 			}
 		})

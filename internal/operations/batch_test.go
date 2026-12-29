@@ -15,16 +15,8 @@ import (
 func TestDefaultBatchConfig(t *testing.T) {
 	config := DefaultBatchConfig()
 
-	if config.NumWorkers != runtime.NumCPU() {
-		t.Errorf("Expected NumWorkers to be %d, got %d", runtime.NumCPU(), config.NumWorkers)
-	}
-
-	if config.QueueSize != 100 {
-		t.Errorf("Expected QueueSize to be 100, got %d", config.QueueSize)
-	}
-
-	if config.ProgressRate != 100*time.Millisecond {
-		t.Errorf("Expected ProgressRate to be 100ms, got %v", config.ProgressRate)
+	if config.NumWorkers != min(64, runtime.GOMAXPROCS(0)) {
+		t.Errorf("Expected NumWorkers to be %d, got %d", min(64, runtime.GOMAXPROCS(0)), config.NumWorkers)
 	}
 
 	if config.Timeout != 30*time.Second {
@@ -42,14 +34,6 @@ func TestNewBatchProcessor(t *testing.T) {
 
 	if bp.config.NumWorkers != config.NumWorkers {
 		t.Errorf("Expected NumWorkers to be %d, got %d", config.NumWorkers, bp.config.NumWorkers)
-	}
-
-	if bp.taskQueue == nil {
-		t.Error("Expected taskQueue to be initialized")
-	}
-
-	if bp.resultQueue == nil {
-		t.Error("Expected resultQueue to be initialized")
 	}
 
 	if bp.progressCh == nil {
@@ -212,8 +196,8 @@ func TestAggregateResults_Detailed(t *testing.T) {
 
 func TestAggregateResults_AllSuccessful(t *testing.T) {
 	results := []Result{
-		{FilePath: "file1.epub", Error: nil},
-		{FilePath: "file2.epub", Error: nil},
+		{FilePath: "file1.epub", Report: &ebmlib.ValidationReport{IsValid: true}},
+		{FilePath: "file2.epub", Report: &ebmlib.ValidationReport{IsValid: true}},
 	}
 
 	batchResult := AggregateResults(results, 0, OperationValidate)
@@ -310,16 +294,14 @@ func TestBatchProcessor_ProcessTask_UnknownOperation(t *testing.T) {
 
 	result := bp.processTask(Task{FilePath: "file.txt", Operation: "unknown"})
 
-	if result.Error != nil {
-		t.Errorf("Expected no error for unknown operation, got %v", result.Error)
+	if result.Error == nil {
+		t.Error("expected error for unknown operation")
 	}
 }
 
 func TestBatchProcessor_Execute_ValidateUnsupported(t *testing.T) {
 	config := DefaultBatchConfig()
 	config.NumWorkers = 1
-	config.QueueSize = 2
-	config.ProgressRate = 10 * time.Millisecond
 	config.Timeout = 50 * time.Millisecond
 
 	bp := NewBatchProcessor(context.Background(), config)
@@ -343,8 +325,6 @@ func TestBatchProcessor_Execute_ValidateUnsupported(t *testing.T) {
 func TestBatchProcessor_Execute_RepairUnsupported(t *testing.T) {
 	config := DefaultBatchConfig()
 	config.NumWorkers = 1
-	config.QueueSize = 1
-	config.ProgressRate = 10 * time.Millisecond
 	config.Timeout = 50 * time.Millisecond
 
 	bp := NewBatchProcessor(context.Background(), config)
@@ -367,7 +347,6 @@ func TestBatchProcessor_Execute_RepairUnsupported(t *testing.T) {
 func TestBatchProcessor_Execute_Canceled(t *testing.T) {
 	config := DefaultBatchConfig()
 	config.NumWorkers = 1
-	config.QueueSize = 2
 	config.Timeout = 50 * time.Millisecond
 
 	bp := NewBatchProcessor(context.Background(), config)
@@ -375,36 +354,42 @@ func TestBatchProcessor_Execute_Canceled(t *testing.T) {
 
 	results := bp.Execute([]string{"file1.txt", "file2.txt"}, OperationValidate)
 
-	if len(results) != 0 {
-		t.Fatalf("Expected no results after cancellation, got %d", len(results))
+	if len(results) != 2 {
+		t.Fatal(results)
+	}
+	for _, r := range results {
+		if r.Status != "cancelled" || !errors.Is(r.Error, context.Canceled) {
+			t.Fatal(r)
+		}
+	}
+	if _, ok := <-bp.ProgressChannel(); ok {
+		t.Fatal("progress after pre-cancellation")
 	}
 }
 
 func TestBatchProcessor_ReportProgress(t *testing.T) {
-	config := DefaultBatchConfig()
-	config.ProgressRate = 5 * time.Millisecond
-
-	bp := NewBatchProcessor(context.Background(), config)
-	bp.total = 3
-	bp.completed.Store(1)
-	bp.currentFile.Store("file1.txt")
-
-	go bp.reportProgress()
-	defer bp.Cancel()
-
-	select {
-	case update := <-bp.ProgressChannel():
-		if update.Completed != 1 {
-			t.Errorf("Expected completed to be 1, got %d", update.Completed)
-		}
-		if update.Total != 3 {
-			t.Errorf("Expected total to be 3, got %d", update.Total)
-		}
-		if update.Current != "file1.txt" {
-			t.Errorf("Expected current to be file1.txt, got %s", update.Current)
-		}
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("Expected progress update")
+	c := DefaultBatchConfig()
+	bp := NewBatchProcessor(t.Context(), c)
+	bp.Execute([]string{"a.txt", "b.txt", "c.txt"}, OperationValidate)
+	p := <-bp.ProgressChannel()
+	if p.Completed != 3 || p.Total != 3 {
+		t.Fatal(p)
+	}
+	if _, ok := <-bp.ProgressChannel(); ok {
+		t.Fatal("channel not closed")
+	}
+}
+func TestStopAfterFailure(t *testing.T) {
+	c := DefaultBatchConfig()
+	c.NumWorkers = 1
+	c.StopOnError = true
+	results := NewBatchProcessor(t.Context(), c).Execute([]string{"testdata/minimal.epub", "a.pdf"}, OperationValidate)
+	if results[0].Status != "failed" || results[1].Status != "skipped" {
+		t.Fatal(results)
+	}
+	empty := AggregateResults([]Result{{FilePath: "empty"}}, 0, OperationValidate)
+	if len(empty.Errored) != 1 || len(empty.Successful) != 0 {
+		t.Fatal(empty)
 	}
 }
 
@@ -426,5 +411,82 @@ func TestProgressUpdate(t *testing.T) {
 
 	if update.Current != "file5.epub" {
 		t.Errorf("Expected Current to be 'file5.epub', got '%s'", update.Current)
+	}
+}
+
+func TestDiscoveryPolicy(t *testing.T) {
+	root := t.TempDir()
+	for _, sub := range []string{".ebm", "reports", "ok", "hidden", "INVALID"} {
+		d := filepath.Join(root, sub)
+		if e := os.Mkdir(d, 0700); e != nil {
+			t.Fatal(e)
+		}
+		for _, name := range []string{"a.EPUB", "a_original.pdf", ".hidden.pdf"} {
+			if e := os.WriteFile(filepath.Join(d, name), nil, 0600); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	opts := FindFilesOptions{Recursive: true, MaxDepth: -1, Repair: true, Ignore: []string{filepath.Join("hidden", "*")}}
+	found, err := Discover(t.Context(), root, opts)
+	if err != nil || len(found) != 1 || found[0] != filepath.Join(root, "ok", "a.EPUB") {
+		t.Fatal(found, err)
+	}
+	opts.Ignore = []string{"["}
+	if _, err = Discover(t.Context(), root, opts); err == nil {
+		t.Fatal("accepted bad glob")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = Discover(ctx, root, FindFilesOptions{}); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestCalibreCancellation(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "author"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	result := ScanCalibre(ctx, root, nil)
+	if len(result.Warnings) == 0 || len(result.EmptyAuthors) != 0 {
+		t.Fatal(result)
+	}
+}
+
+func TestMemoryAndOptions(t *testing.T) {
+	if estimateMemory("x.EPUB") != 512<<20 || estimateMemory("testdata/no_eof.pdf") != 32<<20 || estimateMemory("missing.pdf") != batchBudget {
+		t.Fatal("memory budget")
+	}
+	cfg := DefaultBatchConfig()
+	for _, workers := range []int{-1, 0, 65} {
+		cfg.NumWorkers = workers
+		got := NewBatchProcessor(t.Context(), cfg).Execute([]string{"testdata/minimal.epub"}, OperationValidate)
+		if len(got) != 1 || got[0].Error == nil {
+			t.Error(got)
+		}
+	}
+}
+func TestRepairSummaryPreservesOutcomes(t *testing.T) {
+	a := ebmlib.RepairAction{Type: "fix", Target: "book", Automated: true}
+	p := &ebmlib.RepairPreview{Actions: []ebmlib.RepairAction{a}}
+	r := &ebmlib.RepairResult{Success: true, ActionsApplied: []ebmlib.RepairAction{a}}
+	if !complete(p, r) {
+		t.Fatal("matching action rejected")
+	}
+	r.ActionsApplied[0].Target = "other"
+	if complete(p, r) {
+		t.Fatal("wrong target")
+	}
+	p.Actions[0].Automated = false
+	if complete(p, r) {
+		t.Fatal("manual action accepted")
+	}
+	rows := []Result{{Error: ErrManual}, {Error: ErrRecovery}, {Error: ErrInvalid}, {Error: context.Canceled}, {Error: errSkipped}}
+	summary := AggregateResults(rows, time.Second, OperationRepair)
+	if len(summary.Failed) != 5 || summary.Unfinished() != 2 || summary.Counts["manual_required"] != 1 || summary.Counts["recovery_required"] != 1 || summary.Counts["invalid"] != 1 {
+		t.Fatal(summary)
 	}
 }

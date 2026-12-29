@@ -1,12 +1,13 @@
 package cli
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -56,12 +57,17 @@ When reading from stdin, the --type flag is required to specify the file format.
 }
 
 func runValidate(ctx context.Context, target string, flags *validateFlags, rootFlags *RootFlags) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	// Create report options
 	opts, err := NewReportOptions(rootFlags)
 	if err != nil {
 		return fmt.Errorf("invalid report options: %w", err)
 	}
 
+	if opts.Verbose {
+		fmt.Fprintf(os.Stderr, "Validating %q\n", target)
+	}
 	var report *ebmlib.ValidationReport
 	var validationErr error
 
@@ -87,9 +93,8 @@ func runValidate(ctx context.Context, target string, flags *validateFlags, rootF
 		return fmt.Errorf("failed to write report: %w", err)
 	}
 
-	// Exit with non-zero if file is invalid (but don't return error to avoid double printing)
 	if !report.IsValid {
-		osExit(1)
+		return errUnsuccessful
 	}
 
 	return nil
@@ -107,34 +112,18 @@ func validateFromStdin(ctx context.Context, fileType string) (*ebmlib.Validation
 		return nil, fmt.Errorf("invalid file type: %s (expected: epub or pdf)", fileType)
 	}
 
-	// Read all data from stdin
-	reader := bufio.NewReader(os.Stdin)
-	data, err := io.ReadAll(reader)
+	tmpFile, err := os.CreateTemp("", "ebm-*."+fileType)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read from stdin: %w", err)
-	}
-
-	if len(data) == 0 {
-		return nil, fmt.Errorf("no data received from stdin")
-	}
-
-	// Create a temporary file for validation
-	// (ebook-mechanic-lib expects a file path)
-	tmpFile, err := os.CreateTemp("", fmt.Sprintf("ebm-*.%s", fileType))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create temp file: %w", err)
+		return nil, err
 	}
 	defer func() { _ = os.Remove(tmpFile.Name()) }()
-	defer func() { _ = tmpFile.Close() }()
-
-	if _, err := tmpFile.Write(data); err != nil {
-		return nil, fmt.Errorf("failed to write to temp file: %w", err)
+	n, err := io.Copy(tmpFile, io.LimitReader(contextReader{ctx, os.Stdin}, operations.MaxBookBytes+1))
+	if err = errors.Join(err, tmpFile.Close()); err != nil {
+		return nil, err
 	}
-
-	if err := tmpFile.Close(); err != nil {
-		return nil, fmt.Errorf("failed to close temp file: %w", err)
+	if n == 0 || n > operations.MaxBookBytes {
+		return nil, fmt.Errorf("stdin must contain 1 to %d bytes", operations.MaxBookBytes)
 	}
-
 	// Validate the temporary file
 	op := operations.NewValidateOperation(ctx)
 	report, err := op.Execute(tmpFile.Name())

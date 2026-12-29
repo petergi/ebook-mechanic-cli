@@ -2,12 +2,13 @@ package operations
 
 import (
 	"context"
-	"io/fs"
-	"path/filepath"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
 	"runtime"
-	"strings"
+	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/petergi/ebook-mechanic-lib/pkg/ebmlib"
@@ -25,127 +26,36 @@ const (
 
 // BatchConfig configures batch processing behavior
 type BatchConfig struct {
-	NumWorkers   int           // Number of concurrent workers
-	QueueSize    int           // Task queue buffer size
-	ProgressRate time.Duration // Progress update frequency
-	Timeout      time.Duration // Per-file operation timeout
-	RepairMode   RepairSaveMode
-	BackupDir    string
-	Aggressive   bool
-}
-
-// FindFilesOptions configures file discovery for batch operations
-type FindFilesOptions struct {
-	Recursive  bool
-	MaxDepth   int      // -1 for unlimited
-	Extensions []string // e.g., []string{".epub", ".pdf"}
-	Ignore     []string // glob patterns
-}
-
-// FindFiles finds all matching files in the given directory based on options
-func FindFiles(root string, opts FindFilesOptions) ([]string, error) {
-	var files []string
-
-	// Clean root path
-	root = filepath.Clean(root)
-
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// Calculate current depth relative to root
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-
-		depth := 0
-		if rel != "." {
-			depth = len(strings.Split(rel, string(filepath.Separator)))
-		}
-
-		// Check max depth
-		if opts.MaxDepth != -1 && depth > opts.MaxDepth {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		// Skip directories if not recursive (beyond the root)
-		if !opts.Recursive && d.IsDir() && path != root {
-			return filepath.SkipDir
-		}
-
-		// Handle ignores
-		for _, pattern := range opts.Ignore {
-			matched, err := filepath.Match(pattern, d.Name())
-			if err == nil && matched {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-
-			// Also try matching the full path
-			matched, err = filepath.Match(pattern, path)
-			if err == nil && matched {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-		}
-
-		// Check if file is of desired extensions
-		if !d.IsDir() {
-			ext := strings.ToLower(filepath.Ext(path))
-			matchExt := false
-			if len(opts.Extensions) == 0 {
-				// Default to EPUB and PDF if none specified
-				matchExt = ext == ".epub" || ext == ".pdf"
-			} else {
-				for _, targetExt := range opts.Extensions {
-					if !strings.HasPrefix(targetExt, ".") {
-						targetExt = "." + targetExt
-					}
-					if ext == strings.ToLower(targetExt) {
-						matchExt = true
-						break
-					}
-				}
-			}
-
-			if matchExt {
-				files = append(files, path)
-			}
-		}
-
-		return nil
-	})
-
-	return files, err
+	StopOnError bool
+	SummaryOnly bool
+	NumWorkers  int           // Number of concurrent workers
+	Timeout     time.Duration // Per-file operation timeout
+	RepairMode  RepairSaveMode
+	BackupDir   string
+	Aggressive  bool
 }
 
 // DefaultBatchConfig returns sensible defaults for batch processing
 func DefaultBatchConfig() BatchConfig {
 	return BatchConfig{
-		NumWorkers:   runtime.NumCPU(),
-		QueueSize:    100,
-		ProgressRate: 100 * time.Millisecond,
-		Timeout:      30 * time.Second,
+		NumWorkers: min(64, runtime.GOMAXPROCS(0)),
+		Timeout:    30 * time.Second,
 	}
 }
 
 // Task represents a single file to process
 type Task struct {
+	index     int
+	cost      int64
+	expected  os.FileInfo
 	FilePath  string
 	Operation OperationType
 }
 
 // Result contains the result of processing a single file
 type Result struct {
+	applied  bool
+	Status   string
 	FilePath string
 	Report   *ebmlib.ValidationReport
 	Repair   *ebmlib.RepairResult
@@ -159,105 +69,196 @@ type ProgressUpdate struct {
 	Current   string
 }
 
-// BatchProcessor handles concurrent batch processing of files
+var (
+	ErrManual   = errors.New("invalid book needs manual repair")
+	ErrInvalid  = errors.New("candidate failed validation, original retained")
+	ErrRecovery = errors.New("exchange occurred, inspect recovery record before retrying")
+	errSkipped  = errors.New("skipped after previous failure")
+)
+
+func (r Result) outcome() string {
+	switch {
+	case errors.Is(r.Error, ErrRecovery):
+		return "recovery_required"
+	case errors.Is(r.Error, ErrManual):
+		return "manual_required"
+	case errors.Is(r.Error, ErrInvalid):
+		return "invalid"
+	case errors.Is(r.Error, errSkipped):
+		return "skipped"
+	case errors.Is(r.Error, context.Canceled), errors.Is(r.Error, context.DeadlineExceeded):
+		return "cancelled"
+	case r.Error != nil:
+		return "failed"
+	case r.Repair != nil:
+		if !r.Repair.Success || r.Repair.Error != nil {
+			return "invalid"
+		}
+		if len(r.Repair.ActionsApplied) == 0 && !r.applied {
+			return "unchanged"
+		}
+		return "repaired"
+	case r.Report != nil:
+		if r.Report.IsValid {
+			return "valid"
+		}
+		return "invalid"
+	default:
+		return "failed"
+	}
+}
+
+// MarshalJSON preserves legacy field names and makes Go errors readable.
+func (r Result) MarshalJSON() ([]byte, error) {
+	type wire Result
+	var message *string
+	if r.Error != nil {
+		v := r.Error.Error()
+		message = &v
+	}
+	return json.Marshal(struct {
+		wire
+		Error *string
+	}{wire(r), message})
+}
+
 type BatchProcessor struct {
-	config      BatchConfig
-	ctx         context.Context
-	cancel      context.CancelFunc
-	taskQueue   chan Task
-	resultQueue chan Result
-	progressCh  chan ProgressUpdate
-	completed   atomic.Int64
-	total       int
-	currentFile atomic.Value // stores string
+	config     BatchConfig
+	ctx        context.Context
+	cancel     context.CancelFunc
+	progressCh chan ProgressUpdate
 }
 
-// NewBatchProcessor creates a new batch processor with the given parent context
-func NewBatchProcessor(ctx context.Context, config BatchConfig) *BatchProcessor {
+func NewBatchProcessor(ctx context.Context, c BatchConfig) *BatchProcessor {
 	ctx, cancel := context.WithCancel(ctx)
-
-	return &BatchProcessor{
-		config:      config,
-		ctx:         ctx,
-		cancel:      cancel,
-		taskQueue:   make(chan Task, config.QueueSize),
-		resultQueue: make(chan Result, config.QueueSize),
-		progressCh:  make(chan ProgressUpdate, 10),
-	}
+	return &BatchProcessor{config: c, ctx: ctx, cancel: cancel, progressCh: make(chan ProgressUpdate, 1)}
 }
 
-// Execute processes a batch of files with the given operation
-func (bp *BatchProcessor) Execute(files []string, operation OperationType) []Result {
-	bp.total = len(files)
-	bp.completed.Store(0)
-
-	// Start workers
-	var wg sync.WaitGroup
-	for i := 0; i < bp.config.NumWorkers; i++ {
-		wg.Add(1)
-		go bp.worker(i, &wg)
+func (bp *BatchProcessor) progress(p ProgressUpdate) {
+	select {
+	case <-bp.progressCh:
+	default:
 	}
+	bp.progressCh <- p
+}
 
-	// Feed tasks
-	go func() {
-		for _, file := range files {
-			select {
-			case bp.taskQueue <- Task{FilePath: file, Operation: operation}:
-			case <-bp.ctx.Done():
-				return
-			}
+// Execute owns both dispatch and progress. It always drains started jobs.
+func (bp *BatchProcessor) Execute(files []string, op OperationType) []Result {
+	defer bp.Cancel()
+	defer close(bp.progressCh)
+	paths := append([]string(nil), files...)
+	sort.Strings(paths)
+	n := len(paths)
+	results := make([]Result, n)
+	if n == 0 {
+		return results
+	}
+	var planErr error
+	seen := map[[2]uint64]bool{}
+	tasks := make([]Task, n)
+	for i, name := range paths {
+		results[i].FilePath = name
+		tasks[i] = Task{index: i, FilePath: name, Operation: op}
+		if bp.ctx.Err() != nil || planErr != nil {
+			continue
 		}
-		close(bp.taskQueue)
-	}()
-
-	// Start progress reporter
-	go bp.reportProgress()
-
-	// Collect results
-	results := make([]Result, 0, len(files))
-
-	// Wait for all workers to finish in a separate goroutine
-	go func() {
-		wg.Wait()
-		close(bp.resultQueue)
-		bp.Cancel() // Stop progress reporting
-	}()
-
-	for result := range bp.resultQueue {
-		results = append(results, result)
+		tasks[i].cost = estimateMemory(name)
+		if op == OperationRepair {
+			info, err := planSource(name)
+			if err != nil {
+				planErr = err
+				continue
+			}
+			if seen[identity(info)] {
+				planErr = fmt.Errorf("duplicate repair file %q", name)
+			}
+			seen[identity(info)] = true
+			tasks[i].expected = info
+		}
 	}
-
-	return results
-}
-
-// worker processes tasks from the queue
-func (bp *BatchProcessor) worker(id int, wg *sync.WaitGroup) {
-	defer wg.Done()
-
-	for {
+	if bp.config.NumWorkers < 1 || bp.config.NumWorkers > 64 || bp.config.Timeout <= 0 {
+		planErr = errors.New("jobs must be 1-64 and timeout must be positive")
+	}
+	if planErr != nil || bp.ctx.Err() != nil {
+		for i := range results {
+			results[i].Error = errors.Join(planErr, bp.ctx.Err())
+			results[i].Status = results[i].outcome()
+		}
+		return results
+	}
+	jobs := make(chan Task)
+	type finished struct {
+		index  int
+		result Result
+	}
+	completed := make(chan finished)
+	var workers sync.WaitGroup
+	for range min(n, bp.config.NumWorkers) {
+		workers.Go(func() {
+			for t := range jobs {
+				result := bp.processTask(t)
+				completed <- finished{t.index, result}
+			}
+		})
+	}
+	next, done, used := 0, 0, int64(0)
+	var stop error
+	for done < next || next < n && stop == nil {
+		if bp.ctx.Err() != nil {
+			stop = bp.ctx.Err()
+		}
+		var send chan Task
+		var task Task
+		var cancel <-chan struct{}
+		if stop == nil {
+			cancel = bp.ctx.Done()
+			if next < n && used+tasks[next].cost <= batchBudget {
+				send = jobs
+				task = tasks[next]
+			}
+		} else if done == next {
+			break
+		}
 		select {
-		case <-bp.ctx.Done():
-			return
-		case task, ok := <-bp.taskQueue:
-			if !ok {
-				return
+		case <-cancel:
+			stop = bp.ctx.Err()
+		case send <- task:
+			next++
+			used += task.cost
+		case f := <-completed:
+			done++
+			used -= tasks[f.index].cost
+			r := f.result
+			if r.Error == nil && r.Report == nil && r.Repair == nil {
+				r.Error = errors.New("missing operation result")
 			}
-
-			// Process task
-			result := bp.processTask(task)
-
-			// Send result
-			select {
-			case bp.resultQueue <- result:
-			case <-bp.ctx.Done():
-				return
+			r.Status = r.outcome()
+			if bp.config.StopOnError && r.Status != "valid" && r.Status != "unchanged" && r.Status != "repaired" && stop == nil {
+				stop = errSkipped
 			}
-
-			// Update progress
-			bp.completed.Add(1)
-			bp.currentFile.Store(task.FilePath)
+			if bp.config.SummaryOnly {
+				if r.Report != nil {
+					r.Report = &ebmlib.ValidationReport{IsValid: r.Report.IsValid, FilePath: r.FilePath}
+				}
+				if r.Repair != nil {
+					r.Repair.Report = nil
+					if len(r.Repair.ActionsApplied) > 0 {
+						r.applied = true
+						r.Repair.ActionsApplied = nil
+					}
+				}
+			}
+			results[f.index] = r
+			bp.progress(ProgressUpdate{Completed: done, Total: n, Current: r.FilePath})
 		}
 	}
+	close(jobs)
+	workers.Wait()
+	for i := next; i < n; i++ {
+		results[i].Error = stop
+		results[i].Status = results[i].outcome()
+	}
+	return results
 }
 
 // processTask processes a single task
@@ -270,6 +271,10 @@ func (bp *BatchProcessor) processTask(task Task) Result {
 		FilePath: task.FilePath,
 	}
 
+	if ctx.Err() != nil {
+		result.Error = ctx.Err()
+		return result
+	}
 	switch task.Operation {
 	case OperationValidate:
 		validator := NewValidateOperation(ctx)
@@ -279,6 +284,7 @@ func (bp *BatchProcessor) processTask(task Task) Result {
 
 	case OperationRepair:
 		repairer := NewRepairOperation(ctx).WithAggressive(bp.config.Aggressive)
+		repairer.expected = task.expected
 		mode := bp.config.RepairMode
 		if mode == "" {
 			mode = RepairSaveModeBackupOriginal
@@ -288,43 +294,10 @@ func (bp *BatchProcessor) processTask(task Task) Result {
 		result.Error = err
 
 	default:
-		result.Error = nil
+		result.Error = fmt.Errorf("unknown operation %q", task.Operation)
 	}
 
 	return result
-}
-
-// reportProgress periodically sends progress updates
-func (bp *BatchProcessor) reportProgress() {
-	ticker := time.NewTicker(bp.config.ProgressRate)
-	defer ticker.Stop()
-	defer close(bp.progressCh)
-
-	for {
-		select {
-		case <-bp.ctx.Done():
-			return
-		case <-ticker.C:
-			completed := int(bp.completed.Load())
-			current := ""
-			if val := bp.currentFile.Load(); val != nil {
-				current = val.(string)
-			}
-
-			update := ProgressUpdate{
-				Completed: completed,
-				Total:     bp.total,
-				Current:   current,
-			}
-
-			// Non-blocking send
-			select {
-			case bp.progressCh <- update:
-			default:
-				// Skip if channel is full
-			}
-		}
-	}
 }
 
 // ProgressChannel returns the channel for receiving progress updates
@@ -339,6 +312,7 @@ func (bp *BatchProcessor) Cancel() {
 
 // BatchResult contains aggregated results of a batch operation
 type BatchResult struct {
+	Counts     map[string]int
 	Valid      []Result // Processed successfully and found valid
 	Invalid    []Result // Processed successfully but found invalid
 	Errored    []Result // Failed to process due to system/IO error
@@ -375,6 +349,7 @@ type BatchOptions struct {
 // AggregateResults aggregates a list of results into a BatchResult
 func AggregateResults(results []Result, duration time.Duration, operation OperationType) BatchResult {
 	br := BatchResult{
+		Counts:     map[string]int{},
 		Valid:      make([]Result, 0),
 		Invalid:    make([]Result, 0),
 		Errored:    make([]Result, 0),
@@ -386,45 +361,38 @@ func AggregateResults(results []Result, duration time.Duration, operation Operat
 	}
 
 	for _, r := range results {
-		if r.Error != nil {
+		if r.Error == nil && r.Repair == nil && r.Report == nil {
+			r.Error = errors.New("missing operation result")
+		}
+		r.Status = r.outcome()
+		br.Counts[r.Status]++
+		if r.Status == "invalid" || r.Status == "manual_required" {
+			br.Invalid = append(br.Invalid, r)
+			br.Failed = append(br.Failed, r)
+			if r.Repair != nil {
+				br.RepairsAttempted++
+			}
+		} else if r.Error != nil {
 			br.Errored = append(br.Errored, r)
 			br.Failed = append(br.Failed, r)
 			// Count as attempted repair if operation was repair
-			if operation == OperationRepair {
+			if operation == OperationRepair && r.Status != "skipped" && r.Status != "cancelled" {
 				br.RepairsAttempted++
-			}
-		} else if r.Report != nil {
-			if r.Report.IsValid {
-				br.Valid = append(br.Valid, r)
-				br.Successful = append(br.Successful, r)
-			} else {
-				br.Invalid = append(br.Invalid, r)
-				br.Failed = append(br.Failed, r)
-			}
-		} else if r.Repair != nil {
-			// This is a repair result
-			applied := len(r.Repair.ActionsApplied) > 0
-			if r.Repair.Success {
-				if applied {
-					br.RepairsAttempted++
-				}
-				br.Valid = append(br.Valid, r)
-				br.Successful = append(br.Successful, r)
-				if applied {
-					br.RepairsSucceeded++
-				} else {
-					br.RepairsNoOp++
-				}
-			} else {
-				br.RepairsAttempted++
-				br.Invalid = append(br.Invalid, r)
-				br.Failed = append(br.Failed, r)
 			}
 		} else {
-			// Fallback
+			br.Valid = append(br.Valid, r)
 			br.Successful = append(br.Successful, r)
+			if r.Status == "repaired" {
+				br.RepairsAttempted++
+				br.RepairsSucceeded++
+			}
+			if r.Status == "unchanged" {
+				br.RepairsNoOp++
+			}
 		}
 	}
 
 	return br
 }
+
+func (b *BatchResult) Unfinished() int { return b.Counts["cancelled"] + b.Counts["skipped"] }

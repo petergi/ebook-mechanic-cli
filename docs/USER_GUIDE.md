@@ -1,96 +1,34 @@
-# User Guide
+# Interactive guide
 
-ebook-mechanic-cli is a terminal UI for validating and repairing EPUB and PDF
-files. It uses ebook-mechanic-lib for the core validation and repair logic.
+Launch the built ebm executable without arguments. Use the arrows and Enter
+to choose an operation. Press Esc to return from the browser.
 
-## Launch
+## Choose a book or directory
 
-```bash
-./build/ebm-cli
-```
+- Select Validate EPUB/PDF for a single file. Review the results before
+  deciding whether to repair an unmanaged copy.
+- In either multiple-file screen, Enter opens a directory or toggles a book.
+  Space toggles a file. Press s to submit the selection.
+- In a directory operation, use Right to enter a folder and Enter to choose it.
+  Hidden descendants, managed output and links are excluded during discovery.
+- Settings adjust worker count and aggressive repair. Aggressive reconstruction
+  can discard content. All repairs require the checked writer, a supported
+  macOS volume, a backup and a passing candidate validation.
 
-To install the CLI:
+## Understand the result
 
-```bash
-make install-cli
-```
+Ctrl+C requests cancellation during processing. Wait for active files to finish.
+A cancelled run can include published books. Inspect the batch report with Enter.
+Use s on a report to save it in the reports directory. Reports have unique names.
+A saved report and a repair backup serve different purposes. Keep recovery
+directories until you have inspected any repaired book.
 
-To uninstall:
+## Inspect a Calibre collection
 
-```bash
-make uninstall-cli
-```
+Choose Calibre Library Scan and select the library directory. The screen is
+read-only. Review warnings in the saved report. Unknown contents and links
+cannot be classified as disposable. Use Calibre to manage its catalogue.
+The [separate quarantine command](CLI_REFERENCE.md) only handles explicitly
+unmanaged folders.
 
-## Navigation
-
-- Use `↑/↓` or `j/k` to move.
-- Use `enter` to select.
-- Use `esc` to go back.
-- Use `ctrl+c` to quit.
-
-## Settings
-
-Open Settings from the main menu to adjust:
-
-### Processing Options
-
-- **Batch job count**: Number of concurrent workers for batch processing (default: number of CPU cores).
-- **Skip post-repair validation**: Skip validation after repairs to speed up processing (default: validation enabled).
-- **No backup mode**: Repair files in-place without creating backups (default: backups enabled).
-- **Aggressive repair mode**: Enable aggressive repairs that may drop content or reorder sections (shows a warning when enabled).
-
-### Cleanup Options
-
-- **Remove system errors**: Automatically delete files with system-level errors (corrupt archives, permission issues, etc.).
-- **Move failed repairs**: Move unrepairable files to an `INVALID` subfolder for manual review.
-- **Cleanup empty directories**: Remove empty parent directories and Calibre metadata-only folders (directories containing only `cover.jpg`, `metadata.opf`, etc. with no ebook files) [default: enabled].
-
-These settings apply to batch operations and are recorded in batch reports.
-
-## Validate
-
-1. Choose "Validate EPUB/PDF".
-2. Select a file to validate.
-3. Review the report.
-
-## Repair
-
-1. Choose "Repair EPUB/PDF".
-2. Choose how to save the repaired file.
-3. Select a file to repair.
-4. Review the repair report.
-
-When aggressive repair is enabled, the tool may drop content or reorder sections
-to make an EPUB or PDF valid.
-
-## Batch
-
-1. Choose "Batch Process".
-2. Select a directory or file.
-3. The CLI scans for `.epub` and `.pdf` files and runs batch validation.
-
-## Reports
-
-Reports are rendered in the TUI with styled summaries and issue details.
-
-### Batch Reports
-
-Batch reports include:
-
-- **Options Section**: Shows all settings used for the batch operation (workers, validation, backup, cleanup options).
-- **Summary Statistics**: Total files processed, repairs attempted/succeeded/failed, system errors.
-- **File Lists**: Categorized lists of Invalid, Errored, and Valid files.
-- **Cleanup Actions**: Lists files removed (system errors) and moved (failed repairs).
-
-Batch reports can be saved from the TUI (`s` key) and are automatically saved to the `reports/` directory with timestamps.
-
-### Single File Reports
-
-Original backups use `*_original` when using the backup option (default).
-Choose "No backup (in-place)" to repair without creating a backup.
-
-## Related Docs
-
-- [CLI Reference](CLI_REFERENCE.md)
-- [Error Codes](ERROR_CODES.md)
-- [Architecture](ARCHITECTURE.md)
+See [repair and recovery](adr/0008-verified-repair.md) for interrupted repairs.

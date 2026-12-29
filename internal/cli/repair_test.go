@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"github.com/petergi/ebook-mechanic-lib/pkg/ebmlib"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/petergi/ebook-mechanic-cli/internal/operations"
@@ -20,11 +24,11 @@ func TestRepairInPlace_BackupOriginal(t *testing.T) {
 	op := operations.NewRepairOperation(context.Background())
 	result, _, err := repairInPlace(op, src, operations.RepairSaveModeBackupOriginal, "")
 
-	if err != nil {
-		t.Fatalf("repairInPlace failed: %v", err)
+	if err == nil && (result == nil || result.Success) {
+		t.Fatal("unexpected publication")
 	}
-	if result == nil {
-		t.Error("Expected result")
+	if b, e := os.ReadFile(src); e != nil || string(b) != "test" {
+		t.Fatal("changed input")
 	}
 }
 
@@ -54,6 +58,47 @@ func TestRepairInPlace_InvalidFile(t *testing.T) {
 	}
 }
 
-func TestRepairToOutput_ExistingDir(t *testing.T) {
-	t.Skip("repair output mode is no longer supported")
+func TestCLIVerifiedRepair(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		dir := t.TempDir()
+		name := filepath.Join(dir, "book.pdf")
+		data, err := os.ReadFile("../operations/testdata/no_eof.pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := NewRootCmd()
+		args := []string{"repair", name}
+		if batch {
+			args = []string{"batch", "repair", dir, "--progress", "none"}
+		}
+		cmd.SetArgs(args)
+		err = cmd.Execute()
+		if verifyFixture(t, name, data) != (err == nil) {
+			t.Fatalf("repair status: %v", err)
+		}
+	}
+}
+
+func verifyFixture(t *testing.T, name string, orig []byte) bool {
+	t.Helper()
+	_, checked := reflect.TypeOf(ebmlib.RepairOptions{}).MethodByName("RepairTo")
+	enabled := checked && runtime.GOOS == "darwin"
+	data, err := os.ReadFile(name)
+	if err != nil || bytes.Equal(data, orig) == enabled {
+		t.Fatalf("enabled=%t: unexpected book, %v", enabled, err)
+	}
+	backups, err := filepath.Glob(filepath.Join(filepath.Dir(name), ".ebm", "backups", "*", "book.pdf"))
+	if enabled {
+		if err != nil || len(backups) != 1 {
+			t.Fatal(backups, err)
+		}
+		b, e := os.ReadFile(backups[0])
+		if e != nil || !bytes.Equal(b, orig) {
+			t.Fatal("wrong backup")
+		}
+	}
+	return enabled
 }

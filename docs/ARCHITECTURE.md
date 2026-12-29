@@ -74,7 +74,7 @@ The TUI layer implements the Bubbletea Model-View-Update (MVU) pattern:
 - **browser.go**: Interactive file browser supporting single and multi-file selection.
 - **progress.go**: Progress indicator with real-time updates and spinner.
 - **report.go**: Styled report viewer with tabs for filtering (Valid, Invalid, Errored).
-- **settings.go**: Settings screen for batch jobs and post-repair validation.
+- **settings.go**: Settings screen for worker count and aggressive repair.
 
 #### Application (`internal/tui/app.go`)
 
@@ -99,12 +99,21 @@ Shared business logic bridging TUI/CLI and the library:
   - Worker pool implementation for concurrent processing.
   - Result aggregation and categorization (Valid, Invalid, Errored).
   - Context-aware cancellation and progress channel management.
-- **validate.go** & **repair.go**: Single file operation wrappers with configurable repair save modes.
+- **validate.go** & **repair.go**: Single book operations. In-place work requires verified backup and validation.
 - **File Discovery**: Robust logic for finding files (recursive, max depth, glob ignores).
 
-### 4. Configuration (`internal/config/`)
+### 4. File and report safety
 
-- Application configuration (defaults, user preferences).
+The checked writer prepares a separate candidate. The macOS publisher clones
+the original, validates the finalized candidate and uses a name exchange after
+checking identities and digests. Other platforms refuse publication. The
+[recovery decision](adr/0008-verified-repair.md) describes the journal.
+
+The batch scheduler owns admission, completion and the latest progress update.
+A run ID separates interactive operations. CLI reports reserve new destinations
+before publication. The version 2 JSON encoder streams one ordered row per file.
+Calibre scanning is read-only. A separate macOS operation can move one approved,
+unmanaged metadata folder and restore it into an unoccupied location.
 
 ## Data Flow
 
@@ -115,7 +124,7 @@ Shared business logic bridging TUI/CLI and the library:
 ```text
 User initiates batch (CLI args or TUI selection)
        ↓
-Find Files (operations.FindFiles)
+Discover regular books (operations.Discover)
        ↓
 Initialize Worker Pool (BatchProcessor)
        ↓

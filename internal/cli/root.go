@@ -1,14 +1,18 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"github.com/petergi/ebook-mechanic-cli/internal/report"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 )
 
-// osExit is a copy of os.Exit that can be mocked in tests
-var osExit = os.Exit
+var errUnsuccessful = errors.New("one or more books failed")
 
 // RootFlags contains global flags shared across all commands
 type RootFlags struct {
@@ -46,7 +50,6 @@ Validate and repair EPUB and PDF files with comprehensive reporting.
 
   # CLI repair (in-place with backup by default)
   ebm repair book.epub
-  ebm repair book.epub --no-backup
 
   # Batch operations
   ebm batch validate ./books --jobs 8
@@ -55,7 +58,7 @@ Validate and repair EPUB and PDF files with comprehensive reporting.
 
 	// Global flags available to all commands
 	cmd.PersistentFlags().StringVarP(&flags.Format, "format", "f", "text", "Output format: text, json, markdown")
-	cmd.PersistentFlags().StringVarP(&flags.Output, "output", "o", "", "Write report to file instead of stdout")
+	cmd.PersistentFlags().StringVarP(&flags.Output, "output", "o", "", "Write a report to a new .txt, .md or .json file")
 	cmd.PersistentFlags().BoolVarP(&flags.Verbose, "verbose", "v", false, "Enable verbose output")
 	cmd.PersistentFlags().BoolVar(&flags.Color, "color", true, "Enable colorized output")
 	cmd.PersistentFlags().StringVar(&flags.MinSeverity, "min-severity", "", "Minimum severity to include (info, warning, error)")
@@ -63,7 +66,7 @@ Validate and repair EPUB and PDF files with comprehensive reporting.
 	cmd.PersistentFlags().IntVar(&flags.MaxErrors, "max-errors", 0, "Limit number of errors per report (0 = unlimited)")
 
 	// Default run behavior: if args are provided, try to validate them
-	cmd.Args = cobra.ArbitraryArgs
+	cmd.Args = cobra.MaximumNArgs(1)
 	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if len(args) == 0 {
 			// Should have been handled by main.go (TUI mode), but if we get here:
@@ -80,24 +83,7 @@ Validate and repair EPUB and PDF files with comprehensive reporting.
 
 		// If it's a directory, run batch validate
 		if info.IsDir() {
-			batchFlags := &batchFlags{
-				// Set reasonable defaults for implicit batch mode
-				recursive:       true,
-				continueOnError: true,
-				maxDepth:        -1, // -1 means unlimited depth
-				// We can't easily access default values from flags here without parsing again or duplicating defaults
-				// but 0 int / false bool is usually fine, or we set specifics:
-				jobs: 0, // 0 will use runtime.NumCPU() in logic if we update it, or we set it here
-			}
-			// We need to ensure jobs is set to something valid if the struct defaults aren't used
-			// The runBatchValidate function expects flags to be populated.
-			// Let's rely on the fact that we can reuse the logic but we need to initialize flags manually
-			// or better: just invoke the validate/batch command explicitly?
-			// Cobra doesn't easily let us "redirect" to another command object's RunE without parsing its flags.
-
-			// Simpler approach: Call the logic function directly
-			// We need to handle the "jobs" default logic which is inside the flag definition usually.
-			// Let's update runBatchValidate to handle 0 jobs = NumCPU
+			batchFlags := defaultBatchFlags(false)
 			return runBatchValidate(c.Context(), target, batchFlags, flags)
 		}
 
@@ -110,6 +96,7 @@ Validate and repair EPUB and PDF files with comprehensive reporting.
 	cmd.AddCommand(newValidateCmd(flags))
 	cmd.AddCommand(newRepairCmd(flags))
 	cmd.AddCommand(newBatchCmd(flags))
+	addQuarantine(cmd)
 	cmd.AddCommand(NewCompletionCmd(cmd))
 
 	cmd.SetOut(os.Stdout)
@@ -121,8 +108,12 @@ Validate and repair EPUB and PDF files with comprehensive reporting.
 // Execute runs the CLI command
 func Execute() error {
 	cmd := NewRootCmd()
-	if err := cmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		if !errors.Is(err, errUnsuccessful) {
+			fmt.Fprintln(os.Stderr, report.Plain(err.Error()))
+		}
 		return err
 	}
 	return nil

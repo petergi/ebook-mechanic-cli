@@ -685,3 +685,28 @@ func createTestDirectory(t *testing.T) string {
 
 	return tmpDir
 }
+
+func TestMultiSelectSubmit(t *testing.T) {
+	m := NewMultiSelectBrowserModel(t.TempDir(), 80, 24)
+	m.items = []FileItem{{Path: "folder", IsDir: true}, {Path: "z.pdf"}, {Path: "a.epub"}}
+	m.selected = 0
+	m1, _ := m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	m = m1.(BrowserModel)
+	if len(m.selectedFiles) != 0 {
+		t.Fatal("directory selected")
+	}
+	m.selected = 1
+	m1, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = m1.(BrowserModel)
+	m.selected = 2
+	m1, _ = m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	m = m1.(BrowserModel)
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	if cmd == nil {
+		t.Fatal("selection lost")
+	}
+	got := cmd().(MultiFileSelectMsg)
+	if len(got.Paths) != 2 || got.Paths[0] != "a.epub" || got.Paths[1] != "z.pdf" {
+		t.Fatal(got)
+	}
+}

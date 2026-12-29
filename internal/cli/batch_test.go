@@ -19,7 +19,7 @@ func TestRunBatchValidate_WithFile(t *testing.T) {
 
 	ctx := context.Background()
 
-	flags := &batchFlags{
+	flags := &batchFlags{jsonVersion: 1, timeout: 30,
 		recursive: true,
 		jobs:      1,
 		progress:  "none",
@@ -42,7 +42,7 @@ func TestRunBatchRepair_WithFile(t *testing.T) {
 
 	ctx := context.Background()
 
-	flags := &batchFlags{
+	flags := &batchFlags{jsonVersion: 1, timeout: 30,
 		recursive: true,
 		jobs:      1,
 		progress:  "none",
@@ -67,7 +67,7 @@ func TestRunBatchValidate_ProgressModes(t *testing.T) {
 
 	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
-			flags := &batchFlags{
+			flags := &batchFlags{jsonVersion: 1, timeout: 30,
 				progress: mode,
 				jobs:     1,
 				maxDepth: -1,
@@ -85,7 +85,7 @@ func TestRunBatchRepair_WithBackup(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	flags := &batchFlags{
+	flags := &batchFlags{jsonVersion: 1, timeout: 30,
 		recursive: true,
 		jobs:      1,
 		progress:  "none",
@@ -108,7 +108,7 @@ func TestRunBatchRepair_DefaultJobs(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	flags := &batchFlags{
+	flags := &batchFlags{jsonVersion: 1, timeout: 30, progress: "none",
 		jobs:     0,
 		maxDepth: -1,
 	}
@@ -128,7 +128,7 @@ func TestRunBatchValidate_SummaryOnly(t *testing.T) {
 
 	ctx := context.Background()
 
-	flags := &batchFlags{
+	flags := &batchFlags{jsonVersion: 1, timeout: 30, progress: "none",
 		summaryOnly: true,
 		jobs:        1,
 		maxDepth:    -1,
@@ -150,7 +150,7 @@ func TestRunBatchValidate_WithIgnore(t *testing.T) {
 
 	ctx := context.Background()
 
-	flags := &batchFlags{
+	flags := &batchFlags{jsonVersion: 1, timeout: 30, progress: "none",
 		ignore:   []string{"*.epub"},
 		jobs:     1,
 		maxDepth: -1,
@@ -168,7 +168,7 @@ func TestRunBatchRepair_InvalidOpts(t *testing.T) {
 	ctx := context.Background()
 
 	// Test invalid backup dir
-	flags := &batchFlags{
+	flags := &batchFlags{jsonVersion: 1, jobs: 1, timeout: 30, progress: "none",
 		backupDir: "/invalid/path/that/cannot/exist",
 	}
 	rootFlags := &RootFlags{}
@@ -191,7 +191,7 @@ func TestRunBatchValidate_InvalidReport(t *testing.T) {
 
 	ctx := context.Background()
 
-	flags := &batchFlags{jobs: 1, maxDepth: -1}
+	flags := &batchFlags{jsonVersion: 1, timeout: 30, progress: "none", jobs: 1, maxDepth: -1}
 	rootFlags := &RootFlags{Output: "/invalid/path"}
 
 	err := runBatchValidate(ctx, tmpDir, flags, rootFlags)
@@ -204,7 +204,7 @@ func TestBatchRepair_NoFiles(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	ctx := context.Background()
-	flags := &batchFlags{
+	flags := &batchFlags{jsonVersion: 1, timeout: 30, progress: "none",
 		recursive: true,
 		jobs:      1,
 	}
@@ -222,7 +222,7 @@ func TestRunBatchRepair_InvalidBackupDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	flags := &batchFlags{
+	flags := &batchFlags{jsonVersion: 1, jobs: 1, timeout: 30, progress: "none",
 		backupDir: "/proc/invalid/path",
 		maxDepth:  -1,
 	}
@@ -235,7 +235,7 @@ func TestRunBatchRepair_InvalidBackupDir(t *testing.T) {
 
 func TestRunBatchRepair_InvalidDir(t *testing.T) {
 	ctx := context.Background()
-	flags := &batchFlags{jobs: 1}
+	flags := &batchFlags{jsonVersion: 1, timeout: 30, progress: "none", jobs: 1}
 	rootFlags := &RootFlags{}
 	err := runBatchRepair(ctx, "/non/existent/dir/12345", flags, rootFlags)
 	if err == nil {
@@ -249,7 +249,7 @@ func TestRunBatchValidate_DefaultJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	flags := &batchFlags{jobs: 0, maxDepth: -1}
+	flags := &batchFlags{jsonVersion: 1, timeout: 30, progress: "none", jobs: 0, maxDepth: -1}
 	rootFlags := &RootFlags{Color: false}
 	_ = runBatchValidate(ctx, tmpDir, flags, rootFlags)
 }

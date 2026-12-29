@@ -1,198 +1,54 @@
 # ebook-mechanic-cli
 
-A powerful terminal interface for validating and repairing EPUB and PDF ebooks, powered by `ebook-mechanic-lib`. This tool offers both an interactive Terminal User Interface (TUI) and a scriptable Command Line Interface (CLI).
+Use **ebm** to check EPUB and PDF files, review issues and repair supported problems.
+Validation leaves books in place. A failed operation never requests automatic deletion,
+cleanup or a move to an invalid folder. The Calibre screen is read-only.
 
-## Features
+## Build and try it
 
-- **Interactive TUI**:
-  - Intuitive file browser with multi-selection support
-  - Visual validation and repair reports
-  - Real-time progress tracking
-  - Clickable file paths and saved reports
-  - Save reports directly from the interface
+Use Go 1.26 or later. From the project root, build the CLI and check the included
+small EPUB. These examples use the local binary.
 
-- **Powerful CLI**:
-  - Comprehensive `validate` and `repair` commands
-  - Advanced **Batch Processing** with worker pools
-  - Multiple output formats: Text, JSON, Markdown
-  - Filtering by severity and error limits
-  - In-place repair with automatic backups
-  - Robust file discovery (extensions, max depth, ignore patterns)
-
-## Installation
-
-### From Source
-
-Requirements: Go 1.25+
-
-```bash
-go install github.com/petergi/ebook-mechanic-cli/cmd/ebm@latest
-```
-
-### Build Manually
-
-```bash
-git clone https://github.com/petergi/ebook-mechanic-cli.git
-cd ebook-mechanic-cli
+~~~sh
 make build
-```
+./build/ebm validate internal/operations/testdata/minimal.epub
+./build/ebm --help
+~~~
 
-## Quick Start
+Starting the binary without arguments opens the interactive menu. Passing a book
+or directory directly runs validation. The [command guide](docs/CLI_REFERENCE.md)
+covers batch selection, standard input, output and automation. See the
+[interactive guide](docs/USER_GUIDE.md) for keyboard controls.
 
-### Interactive Mode (TUI)
+## Before repairing
 
-Simply run the command without arguments to launch the interactive interface:
+- The standalone dependency is ebook-mechanic-lib v0.3.0. That version supports
+  validation. Repair fails closed until the checked writer API is available.
+- A local Go workspace can include both this project and the patched sibling
+  library. Keep the workspace files local. In-place repair requires the checked
+  library and a macOS volume supporting cloning and atomic name exchange.
+- Use an unmanaged copy with no other writers. Close readers and editors.
+  Links, ambiguous paths, managed Calibre collections and inaccessible backups
+  block repair. Aggressive repair can discard content even if validation passes.
+- Each invalid book gets a private recovery directory under
+  .ebm/backups in its parent or a specified same-volume backup base.
+  Failed attempts can retain snapshots and candidates. Keep those files until
+  review. Read [repair and recovery](docs/adr/0008-verified-repair.md) before
+  restoring a book or retrying an interrupted operation.
 
-```bash
-ebm
-```
+## Upgrading scripts
 
-**Key Bindings:**
+Use the executable name **ebm**. Remove the old backup bypass, validation bypass,
+automatic removal, failed-book move and directory cleanup flags. They are rejected.
+Use a new report path with a supported extension. A report never replaces a book
+or an existing report. Exit status 1 covers invalid books, incomplete processing
+and report failures. A batch can contain both completed repairs and untouched books.
 
-- `↑`/`↓` or `j`/`k`: Navigate menus and lists
-- `Space`: Toggle file selection (Multi-Select mode)
-- `Enter`: Select item / Confirm action
-- `a`: Select all files
-- `A`: Deselect all
-- `s`: Save report (in Report view) / Submit selection (in Multi-Select mode)
-- `1-4`: Filter batch report tabs (Invalid, Errored, Valid, All)
-- `q` / `Esc`: Go back or Quit
-
-### Command Line Mode (CLI)
-
-Use `ebm` with subcommands for scriptable operations, or simply provide a path for quick validation.
-
-#### Quick Validation (Bypass Mode)
-
-Validate a file or directory immediately without TUI:
-
-```bash
-ebm mybook.epub          # Validate single file
-ebm ./library            # Batch validate directory
-```
-
-#### Detailed Reporting
-
-Batch reports now categorize files into three groups:
-
-- **Valid**: Passed validation successfully.
-- **Invalid**: Failed validation (e.g., corrupt zip, missing manifest).
-- **System Errors**: IO errors, permission denied, etc.
-
-#### Command Examples
-
-Validate with JSON output:
-
-```bash
-ebm validate book.epub --format json --output report.json
-```
-
-Filter issues by severity:
-
-```bash
-ebm validate book.epub --min-severity error
-```
-
-#### Repair
-
-Repair a file to a new location:
-
-```bash
-ebm repair book.epub --output fixed_book.epub
-```
-
-Repair in-place with a backup:
-
-```bash
-ebm repair book.epub --in-place --backup
-```
-
-#### Batch Processing
-
-Batch validate a directory with 8 workers:
-
-```bash
-ebm batch validate ./library --jobs 8
-```
-
-Batch repair recursively, ignoring "draft" folders:
-
-```bash
-ebm batch repair ./library --in-place --backup --ignore "*/draft/*"
-```
-
-Limit batch processing depth and extensions:
-
-```bash
-ebm batch validate ./library --max-depth 2 --ext .epub
-```
-
-## CLI Reference
-
-### Global Flags
-
-- `--format, -f`: Output format (`text`, `json`, `markdown`) [default: text]
-- `--output, -o`: Write report to file instead of stdout
-- `--verbose, -v`: Enable verbose output
-- `--color`: Enable/disable colored output [default: true]
-- `--min-severity`: Minimum severity to include (`info`, `warning`, `error`)
-- `--max-errors`: Limit number of errors per report (0 = unlimited)
-
-### Batch Flags
-
-#### Common Options
-
-- `--jobs, -j`: Number of concurrent workers [default: num_cpu]
-- `--recursive, -r`: Process subdirectories recursively [default: true]
-- `--max-depth`: Maximum directory depth (-1 = unlimited)
-- `--ext`: File extensions to include (default: .epub, .pdf)
-- `--ignore`: Glob patterns to ignore
-- `--progress`: Progress output mode (`auto`, `simple`, `none`)
-- `--summary-only`: Only print summary output
-
-#### Repair-Specific Options
-
-- `--no-backup`: Skip backup before in-place repair
-- `--backup-dir`: Directory for backup files
-- `--aggressive`: Enable aggressive repairs (may drop content/structure)
-- `--skip-validation`: Skip post-repair validation for faster processing
-
-#### Cleanup Options (TUI and CLI)
-
-These options control automatic cleanup of problematic files and directories:
-
-- `--remove-system-errors`: Automatically remove files with system errors (IO errors, permission denied, corrupt zip, etc.)
-- `--move-failed-repairs`: Move unrepairable files to an `INVALID` subfolder
-- `--cleanup-empty-dirs`: Clean up empty parent directories and Calibre metadata-only folders (cover.jpg, metadata.opf with no ebooks) [default: true]
-
-#### Example: Batch Repair with Full Cleanup
-
-```bash
-# Repair a Calibre library with automatic cleanup
-ebm batch repair ~/Books/Calibre \
-  --remove-system-errors \
-  --move-failed-repairs \
-  --cleanup-empty-dirs \
-  --jobs 8
-```
-
-This will:
-
-1. Attempt to repair all EPUB/PDF files
-2. Remove files with system errors (corrupted archives, permission issues)
-3. Move files that can't be repaired to `INVALID` folder
-4. Clean up empty directories and Calibre metadata folders
-5. Record all actions in the batch report
+On macOS the separate quarantine command can preview one explicitly unmanaged
+metadata folder. It requires typed approval to move or restore it. The command
+guide describes the restrictions. There is no automatic cleanup step.
 
 ## Development
 
-```bash
-make test    # Run tests
-make docs    # Generate documentation
-make lint    # Run linter
-make fmt     # Format code
-```
-
-## License
-
-TBD
+[Architecture](docs/ARCHITECTURE.md) · [Tests](docs/TESTING.md) ·
+[Automation](docs/CI.md) · [Decisions](docs/ADR_INDEX.md)

@@ -1,9 +1,9 @@
 # Makefile for Go project
 
 # Variables
-BINARY_NAME=ebm-cli
+BINARY_NAME=ebm
 GO=go
-GOFLAGS=-v
+GOFLAGS=-v -mod=readonly
 GOTEST=$(GO) test
 GOVET=$(GO) vet
 GOFMT=$(GO) fmt
@@ -81,14 +81,18 @@ coverage: ## Generate test coverage report
 	@echo "$(BOLD)$(BLUE)✓ Coverage report generated: $(COVERAGE_HTML)$(RESET)"
 	@$(GO) tool cover -func=$(COVERAGE_FILE) | tail -n 1
 
+.PHONY: coverage-check
+coverage-check: ## Enforce ADR 0004 per-package statement coverage
+	python3 scripts/coverage-gate.py
+
 .PHONY: lint
 lint: ## Run linter on the codebase
 	@echo "$(BOLD)$(MAGENTA)Running linter...$(RESET)"
 	@if command -v $(GOLINT) > /dev/null 2>&1; then \
-		$(GOLINT) run ./...; \
+		$(GOLINT) run ./... || exit $$?; \
 		echo "$(BOLD)$(MAGENTA)✓ Linting complete$(RESET)"; \
 	else \
-		echo "$(BOLD)$(RED)✗ golangci-lint not installed. Install with: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $$(go env GOPATH)/bin$(RESET)"; \
+		echo "$(BOLD)$(RED)✗ golangci-lint v2 is required.$(RESET)"; \
 		exit 1; \
 	fi
 
@@ -146,10 +150,10 @@ run-cli: ## Run the CLI validation (usage: make run-cli RUN_ARGS="path/to/file")
 	$(GO) run $(CMD_DIR) $(RUN_ARGS)
 
 .PHONY: run-repair
-run-repair: ## Run single-file repair (usage: make run-repair RUN_ARGS="book.epub --no-backup --aggressive")
+run-repair: ## Run single-file repair (usage: make run-repair RUN_ARGS="book.epub")
 	@echo "$(BOLD)$(RED)Running repair...$(RESET)"
 	@if [ -z "$(RUN_ARGS)" ]; then \
-		echo "$(BOLD)$(YELLOW)Usage: make run-repair RUN_ARGS=\"book.epub --no-backup --aggressive\"$(RESET)"; \
+		echo "$(BOLD)$(YELLOW)Usage: make run-repair RUN_ARGS=\"book.epub\"$(RESET)"; \
 		exit 1; \
 	fi
 	$(GO) run $(CMD_DIR) repair $(RUN_ARGS)
@@ -164,22 +168,13 @@ run-batch-validate: ## Run batch validation (usage: make run-batch-validate RUN_
 	$(GO) run $(CMD_DIR) batch validate $(RUN_ARGS)
 
 .PHONY: run-batch-repair
-run-batch-repair: ## Run batch repair (usage: make run-batch-repair RUN_ARGS="./books --no-backup --aggressive --jobs 8")
+run-batch-repair: ## Run batch repair (usage: make run-batch-repair RUN_ARGS="./books --jobs 8")
 	@echo "$(BOLD)$(RED)Running batch repair...$(RESET)"
 	@if [ -z "$(RUN_ARGS)" ]; then \
-		echo "$(BOLD)$(YELLOW)Usage: make run-batch-repair RUN_ARGS=\"./books --no-backup --aggressive --jobs 8\"$(RESET)"; \
+		echo "$(BOLD)$(YELLOW)Usage: make run-batch-repair RUN_ARGS=\"./books --jobs 8\"$(RESET)"; \
 		exit 1; \
 	fi
 	$(GO) run $(CMD_DIR) batch repair $(RUN_ARGS)
-
-.PHONY: run-batch-repair-clean
-run-batch-repair-clean: ## Run batch repair with cleanup options (removes system errors, moves failed repairs, cleans empty dirs)
-	@echo "$(BOLD)$(RED)Running batch repair with cleanup...$(RESET)"
-	@if [ -z "$(RUN_ARGS)" ]; then \
-		echo "$(BOLD)$(YELLOW)Usage: make run-batch-repair-clean RUN_ARGS=\"./books --remove-system-errors --move-failed-repairs --cleanup-empty-dirs\"$(RESET)"; \
-		exit 1; \
-	fi
-	$(GO) run $(CMD_DIR) batch repair --remove-system-errors --move-failed-repairs --cleanup-empty-dirs $(RUN_ARGS)
 
 .PHONY: fixtures-repair
 fixtures-repair: ## Generate repair fixtures (usage: make fixtures-repair [FIXTURES_REPAIR=...])

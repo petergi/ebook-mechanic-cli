@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,7 +33,7 @@ func TestValidateOperation_Execute_UnsupportedType(t *testing.T) {
 	}
 
 	expectedMsg := "unsupported file type"
-	if err != nil && err.Error()[:len(expectedMsg)] != expectedMsg {
+	if err != nil && !strings.HasPrefix(err.Error(), expectedMsg) {
 		t.Errorf("Expected error message to start with '%s', got '%s'", expectedMsg, err.Error())
 	}
 }
@@ -106,7 +107,7 @@ func TestValidateOperation_Execute_EPUB_Extension(t *testing.T) {
 
 	// We expect either an error or a report (behavior depends on ebmlib)
 	// The important thing is that it didn't fail with "unsupported file type"
-	if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+	if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 		t.Error("EPUB file should not be rejected as unsupported")
 	}
 
@@ -128,7 +129,7 @@ func TestValidateOperation_Execute_PDF_Extension(t *testing.T) {
 
 	// We expect either an error or a report
 	// The important thing is that it didn't fail with "unsupported file type"
-	if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+	if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 		t.Error("PDF file should not be rejected as unsupported")
 	}
 
@@ -159,7 +160,7 @@ func TestValidateOperation_Execute_CaseInsensitiveExtension(t *testing.T) {
 			_, err := op.Execute(testFile)
 
 			// Should not fail with "unsupported file type"
-			if err != nil && err.Error()[:len("unsupported file type")] == "unsupported file type" {
+			if err != nil && strings.HasPrefix(err.Error(), "unsupported file type") {
 				t.Errorf("File '%s' should not be rejected as unsupported", tt.filename)
 			}
 		})

@@ -1,8 +1,10 @@
 package models
 
 import (
+	"context"
 	"fmt"
-	"os"
+	"github.com/petergi/ebook-mechanic-cli/internal/operations"
+	"github.com/petergi/ebook-mechanic-cli/internal/report"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,41 +14,14 @@ import (
 	"github.com/petergi/ebook-mechanic-cli/internal/tui/styles"
 )
 
-// CalibreBook represents a book folder in a Calibre library
-type CalibreBook struct {
-	AuthorPath string   // Full path to author directory
-	Author     string   // Author name
-	BookPath   string   // Full path to book directory
-	BookTitle  string   // Book title (folder name)
-	EbookFiles []string // List of ebook files found
-	HasCover   bool     // Has cover.jpg/jpeg/png
-	HasOPF     bool     // Has metadata.opf
-}
+type CalibreBook = operations.CalibreBook
+type CalibreAuthor = operations.CalibreAuthor
+type CalibreScanResult = operations.CalibreScanResult
 
-// CalibreAuthor represents an author in a Calibre library
-type CalibreAuthor struct {
-	Path  string        // Full path to author directory
-	Name  string        // Author name
-	Books []CalibreBook // Books by this author
-}
-
-// CalibreScanResult holds the results of a Calibre library scan
-type CalibreScanResult struct {
-	LibraryPath       string          // Root path of the library
-	Authors           []CalibreAuthor // All authors found
-	BooksWithoutFiles []CalibreBook   // Books with no ebook files (metadata only)
-	BooksWithoutMeta  []CalibreBook   // Books with ebook files but no metadata
-	EmptyAuthors      []string        // Author directories with no book subdirectories
-	TotalAuthors      int
-	TotalBooks        int
-	ScanDuration      time.Duration
-	CleanedDirs       []string // Directories that were cleaned up
-	CleanedFiles      []string // Files that were removed during cleanup
-	CleanupError      error    // Error during cleanup if any
-}
-
-// CalibreModel handles the Calibre library cleanup workflow
+// CalibreModel handles the Calibre library inspection workflow
 type CalibreModel struct {
+	RunID          uint64
+	saveStatus     string
 	libraryPath    string
 	state          calibreState
 	scanResult     *CalibreScanResult
@@ -60,7 +35,6 @@ type CalibreModel struct {
 	scanProgress   int
 	scanTotal      int
 	currentAuthor  string
-	cleanupDone    bool // Cleanup completed
 }
 
 type calibreState int
@@ -68,18 +42,17 @@ type calibreState int
 const (
 	calibreStateScanning calibreState = iota
 	calibreStateResults
-	calibreStateCleanupConfirm
-	calibreStateCleanupProgress
-	calibreStateCleanupDone
 )
 
 // CalibreScanMsg signals that a Calibre library scan should start
 type CalibreScanMsg struct {
+	RunID       uint64
 	LibraryPath string
 }
 
 // CalibreScanProgressMsg reports scan progress
 type CalibreScanProgressMsg struct {
+	RunID   uint64
 	Current int
 	Total   int
 	Author  string
@@ -87,20 +60,11 @@ type CalibreScanProgressMsg struct {
 
 // CalibreScanCompleteMsg signals scan completion
 type CalibreScanCompleteMsg struct {
+	RunID  uint64
 	Result *CalibreScanResult
 }
 
-// CalibreCleanupMsg signals that cleanup should be performed
-type CalibreCleanupMsg struct{}
-
-// CalibreCleanupCompleteMsg signals cleanup completion
-type CalibreCleanupCompleteMsg struct {
-	CleanedDirs  []string
-	CleanedFiles []string
-	Error        error
-}
-
-// NewCalibreModel creates a new Calibre library cleanup model
+// NewCalibreModel creates a new Calibre library inspection model
 func NewCalibreModel(libraryPath string, width, height int) CalibreModel {
 	if width == 0 {
 		width = 80
@@ -135,7 +99,7 @@ func (m CalibreModel) tick() tea.Cmd {
 
 func (m CalibreModel) startScan() tea.Cmd {
 	return func() tea.Msg {
-		return CalibreScanMsg{LibraryPath: m.libraryPath}
+		return CalibreScanMsg{RunID: m.RunID, LibraryPath: m.libraryPath}
 	}
 }
 
@@ -156,34 +120,35 @@ func (m CalibreModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case ReportSaveMsg:
+		if msg.Error != nil {
+			m.saveStatus = msg.Error.Error()
+		} else {
+			m.saveStatus = "Saved " + msg.Path
+		}
+		return m, nil
 	case CalibreScanProgressMsg:
+		if msg.RunID != m.RunID || !m.scanning {
+			return m, nil
+		}
 		m.scanProgress = msg.Current
 		m.scanTotal = msg.Total
 		m.currentAuthor = msg.Author
 		return m, nil
 
 	case CalibreScanCompleteMsg:
+		if msg.RunID != m.RunID || msg.Result == nil || msg.Result.LibraryPath != m.libraryPath || !m.scanning {
+			return m, nil
+		}
 		m.scanning = false
 		m.scanResult = msg.Result
 		m.state = calibreStateResults
-		return m, nil
-
-	case CalibreCleanupCompleteMsg:
-		m.scanResult.CleanedDirs = msg.CleanedDirs
-		m.scanResult.CleanedFiles = msg.CleanedFiles
-		m.scanResult.CleanupError = msg.Error
-		m.state = calibreStateCleanupDone
-		m.cleanupDone = true
 		return m, nil
 
 	case tea.KeyMsg:
 		switch m.state {
 		case calibreStateResults:
 			return m.handleResultsKeys(msg)
-		case calibreStateCleanupConfirm:
-			return m.handleCleanupConfirmKeys(msg)
-		case calibreStateCleanupDone:
-			return m.handleCleanupDoneKeys(msg)
 		default:
 			// During scanning, only allow cancel
 			if msg.String() == "ctrl+c" || msg.String() == "q" {
@@ -218,13 +183,6 @@ func (m CalibreModel) handleResultsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case "c":
-		// Show cleanup confirmation
-		if len(m.scanResult.BooksWithoutFiles) > 0 || len(m.scanResult.EmptyAuthors) > 0 {
-			m.state = calibreStateCleanupConfirm
-		}
-		return m, nil
-
 	case "s":
 		// Save report
 		return m, m.saveReport()
@@ -238,37 +196,14 @@ func (m CalibreModel) handleResultsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m CalibreModel) handleCleanupConfirmKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "y", "Y":
-		m.state = calibreStateCleanupProgress
-		return m, func() tea.Msg {
-			return CalibreCleanupMsg{}
-		}
-	case "n", "N", "esc":
-		m.state = calibreStateResults
-		return m, nil
-	}
-	return m, nil
-}
-
-func (m CalibreModel) handleCleanupDoneKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "enter", "esc", "q":
-		return m, func() tea.Msg {
-			return BackToMenuMsg{}
-		}
-	}
-	return m, nil
-}
-
 func (m CalibreModel) currentItems() []CalibreBook {
 	if m.scanResult == nil {
 		return nil
 	}
-	if m.selectedFilter == 0 {
+	switch m.selectedFilter {
+	case 0:
 		return m.scanResult.BooksWithoutFiles
-	} else if m.selectedFilter == 1 {
+	case 1:
 		return m.scanResult.BooksWithoutMeta
 	}
 	// Filter 2 is empty authors - handled separately in renderResults
@@ -283,7 +218,7 @@ func (m CalibreModel) currentEmptyAuthors() []string {
 	return m.scanResult.EmptyAuthors
 }
 
-// GetScanResult returns the scan result for cleanup operations
+// GetScanResult returns the scan result for inspection
 func (m CalibreModel) GetScanResult() *CalibreScanResult {
 	return m.scanResult
 }
@@ -296,17 +231,13 @@ func (m CalibreModel) saveReport() tea.Cmd {
 
 		// Generate report filename
 		timestamp := time.Now().Format("20060102-150405")
-		filename := fmt.Sprintf("calibre-library-report-%s.md", timestamp)
+		filename := fmt.Sprintf("calibre-library-report-%s-*.md", timestamp)
 
-		f, err := os.Create(filename)
-		if err != nil {
-			return nil
-		}
-		defer func() { _ = f.Close() }()
+		f := new(strings.Builder)
 
 		// Write markdown report
-		_, _ = fmt.Fprintf(f, "# Calibre Library Cleanup Report\n\n")
-		_, _ = fmt.Fprintf(f, "**Library Path:** `%s`\n\n", m.scanResult.LibraryPath)
+		_, _ = fmt.Fprintf(f, "# Calibre Library Scan Report\n\n")
+		_, _ = fmt.Fprintf(f, "**Library Path:** `%s`\n\n", report.Markdown(m.scanResult.LibraryPath))
 		_, _ = fmt.Fprintf(f, "**Scan Date:** %s\n\n", time.Now().Format("2006-01-02 15:04:05"))
 		_, _ = fmt.Fprintf(f, "**Scan Duration:** %s\n\n", m.scanResult.ScanDuration.Round(time.Millisecond))
 
@@ -326,7 +257,7 @@ func (m CalibreModel) saveReport() tea.Cmd {
 			_, _ = fmt.Fprintf(f, "| Author | Book Title | Path |\n")
 			_, _ = fmt.Fprintf(f, "|--------|------------|------|\n")
 			for _, book := range m.scanResult.BooksWithoutFiles {
-				_, _ = fmt.Fprintf(f, "| %s | %s | `%s` |\n", book.Author, book.BookTitle, book.BookPath)
+				_, _ = fmt.Fprintf(f, "| %s | %s | `%s` |\n", report.Markdown(book.Author), report.Markdown(book.BookTitle), report.Markdown(book.BookPath))
 			}
 			_, _ = fmt.Fprintf(f, "\n")
 		}
@@ -346,7 +277,7 @@ func (m CalibreModel) saveReport() tea.Cmd {
 				if book.HasOPF {
 					opf = "✓"
 				}
-				_, _ = fmt.Fprintf(f, "| %s | %s | %s | %s | %s |\n", book.Author, book.BookTitle, files, cover, opf)
+				_, _ = fmt.Fprintf(f, "| %s | %s | %s | %s | %s |\n", report.Markdown(book.Author), report.Markdown(book.BookTitle), report.Markdown(files), cover, opf)
 			}
 			_, _ = fmt.Fprintf(f, "\n")
 		}
@@ -355,21 +286,19 @@ func (m CalibreModel) saveReport() tea.Cmd {
 			_, _ = fmt.Fprintf(f, "## Empty Author Directories\n\n")
 			_, _ = fmt.Fprintf(f, "These author folders contain no book subfolders.\n\n")
 			for _, authorPath := range m.scanResult.EmptyAuthors {
-				_, _ = fmt.Fprintf(f, "- `%s`\n", authorPath)
+				_, _ = fmt.Fprintf(f, "- `%s`\n", report.Markdown(authorPath))
 			}
 			_, _ = fmt.Fprintf(f, "\n")
 		}
 
-		if len(m.scanResult.CleanedDirs) > 0 {
-			_, _ = fmt.Fprintf(f, "## Cleanup Actions\n\n")
-			_, _ = fmt.Fprintf(f, "**Directories Removed:** %d\n\n", len(m.scanResult.CleanedDirs))
-			for _, dir := range m.scanResult.CleanedDirs {
-				_, _ = fmt.Fprintf(f, "- `%s`\n", dir)
-			}
-			_, _ = fmt.Fprintf(f, "\n")
+		for _, path := range m.scanResult.EmptyBooks {
+			fmt.Fprintf(f, "- Empty book folder %s\n", report.Markdown(path))
 		}
-
-		return nil
+		for _, w := range m.scanResult.Warnings {
+			fmt.Fprintln(f, report.Markdown(w))
+		}
+		path, err := report.Save(filename, f.String())
+		return ReportSaveMsg{Path: path, Error: err}
 	}
 }
 
@@ -380,12 +309,7 @@ func (m CalibreModel) View() string {
 		return m.renderScanning()
 	case calibreStateResults:
 		return m.renderResults()
-	case calibreStateCleanupConfirm:
-		return m.renderCleanupConfirm()
-	case calibreStateCleanupProgress:
-		return m.renderCleanupProgress()
-	case calibreStateCleanupDone:
-		return m.renderCleanupDone()
+
 	}
 	return ""
 }
@@ -393,13 +317,13 @@ func (m CalibreModel) View() string {
 func (m CalibreModel) renderScanning() string {
 	spinnerChar := string(styles.IconSpinner[m.spinner])
 
-	title := styles.RenderTitle("📚 Calibre Library Cleanup")
+	title := styles.RenderTitle("📚 Calibre Library Scan")
 	subtitle := styles.RenderSubtitle("Scanning library structure...")
 
 	var progress string
 	if m.scanTotal > 0 {
 		progress = fmt.Sprintf("%s Scanning author %d of %d: %s",
-			spinnerChar, m.scanProgress, m.scanTotal, m.currentAuthor)
+			spinnerChar, m.scanProgress, m.scanTotal, report.Plain(m.currentAuthor))
 	} else {
 		progress = fmt.Sprintf("%s Discovering authors...", spinnerChar)
 	}
@@ -428,7 +352,7 @@ func (m CalibreModel) renderResults() string {
 		return "No results"
 	}
 
-	title := styles.RenderTitle("📚 Calibre Library Cleanup")
+	title := styles.RenderTitle("📚 Calibre Library Scan")
 
 	// Summary stats
 	summary := fmt.Sprintf(
@@ -447,6 +371,15 @@ func (m CalibreModel) renderResults() string {
 		len(m.scanResult.EmptyAuthors),
 	)
 
+	if len(m.scanResult.EmptyBooks) > 0 {
+		summary += fmt.Sprintf("\nEmpty book folders: %d", len(m.scanResult.EmptyBooks))
+	}
+	if len(m.scanResult.Warnings) > 0 {
+		summary += fmt.Sprintf("\nReview %d skipped entries in saved report", len(m.scanResult.Warnings))
+	}
+	if m.saveStatus != "" {
+		summary += "\n" + report.Plain(m.saveStatus)
+	}
 	summaryBox := styles.BorderStyle.Width(70).Render(summary)
 
 	// Tab selector (3 tabs now)
@@ -485,7 +418,7 @@ func (m CalibreModel) renderResults() string {
 
 			for i := start; i < end; i++ {
 				// Just show the author name (last component of path)
-				authorName := filepath.Base(emptyAuthors[i])
+				authorName := report.Plain(filepath.Base(emptyAuthors[i]))
 				itemsContent += authorName + "\n"
 			}
 
@@ -507,7 +440,7 @@ func (m CalibreModel) renderResults() string {
 
 			for i := start; i < end; i++ {
 				book := items[i]
-				line := fmt.Sprintf("%s / %s", book.Author, book.BookTitle)
+				line := fmt.Sprintf("%s / %s", report.Plain(book.Author), report.Plain(book.BookTitle))
 				if m.selectedFilter == 1 && len(book.EbookFiles) > 0 {
 					line += fmt.Sprintf(" [%s]", strings.Join(book.EbookFiles, ", "))
 				}
@@ -528,9 +461,6 @@ func (m CalibreModel) renderResults() string {
 		styles.RenderKeyBinding("↑/↓", "scroll"),
 		styles.RenderKeyBinding("s", "save report"),
 	}
-	if len(m.scanResult.BooksWithoutFiles) > 0 || len(m.scanResult.EmptyAuthors) > 0 {
-		helpParts = append(helpParts, styles.RenderKeyBinding("c", "cleanup"))
-	}
 	helpParts = append(helpParts, styles.RenderKeyBinding("q", "back"))
 	help := strings.Join(helpParts, "  ")
 
@@ -549,281 +479,13 @@ func (m CalibreModel) renderResults() string {
 	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content)
 }
 
-func (m CalibreModel) renderCleanupConfirm() string {
-	title := styles.RenderTitle("⚠️  Confirm Cleanup")
-
-	bookCount := len(m.scanResult.BooksWithoutFiles)
-	authorCount := len(m.scanResult.EmptyAuthors)
-
-	var warningParts []string
-	if bookCount > 0 {
-		warningParts = append(warningParts, fmt.Sprintf(
-			"• %d book folder(s) that contain only metadata files\n  (no actual ebook files)",
-			bookCount,
-		))
-	}
-	if authorCount > 0 {
-		warningParts = append(warningParts, fmt.Sprintf(
-			"• %d empty author folder(s) with no books",
-			authorCount,
-		))
-	}
-
-	warning := fmt.Sprintf(
-		"This will permanently delete:\n\n%s\n\nThis action cannot be undone!",
-		strings.Join(warningParts, "\n\n"),
-	)
-
-	warningBox := lipgloss.NewStyle().
-		Foreground(styles.ColorWarning).
-		Border(lipgloss.RoundedBorder()).
-		Padding(1, 2).
-		Width(50).
-		Render(warning)
-
-	help := styles.RenderKeyBinding("y", "yes, delete") + "  " +
-		styles.RenderKeyBinding("n", "no, cancel")
-
-	content := lipgloss.JoinVertical(
-		lipgloss.Center,
-		title,
-		"",
-		warningBox,
-		"",
-		help,
-	)
-
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content)
-}
-
-func (m CalibreModel) renderCleanupProgress() string {
-	title := styles.RenderTitle("🧹 Cleaning Up...")
-	spinnerChar := string(styles.IconSpinner[m.spinner])
-	progress := fmt.Sprintf("%s Removing metadata-only folders...", spinnerChar)
-
-	content := lipgloss.JoinVertical(
-		lipgloss.Center,
-		title,
-		"",
-		progress,
-	)
-
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content)
-}
-
-func (m CalibreModel) renderCleanupDone() string {
-	title := styles.RenderTitle("✅ Cleanup Complete")
-
-	var resultText string
-	if m.scanResult.CleanupError != nil {
-		resultText = styles.ErrorStyle.Render(fmt.Sprintf("Error: %v", m.scanResult.CleanupError))
-	} else {
-		resultText = fmt.Sprintf(
-			"Removed %d directories\nRemoved %d files",
-			len(m.scanResult.CleanedDirs),
-			len(m.scanResult.CleanedFiles),
-		)
-	}
-
-	resultBox := styles.BorderStyle.Width(50).Render(resultText)
-
-	help := styles.RenderKeyBinding("enter", "back to menu")
-
-	content := lipgloss.JoinVertical(
-		lipgloss.Center,
-		title,
-		"",
-		resultBox,
-		"",
-		help,
-	)
-
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, content)
-}
-
 // ScanCalibreLibrary scans a Calibre library and returns the results
-func ScanCalibreLibrary(libraryPath string, progressCh chan<- CalibreScanProgressMsg) *CalibreScanResult {
-	startTime := time.Now()
-	result := &CalibreScanResult{
-		LibraryPath: libraryPath,
-	}
 
-	// Supported ebook extensions
-	ebookExts := map[string]bool{
-		".epub": true, ".pdf": true, ".mobi": true, ".azw": true, ".azw3": true,
-		".azw4": true, ".kfx": true, ".cbz": true, ".cbr": true, ".fb2": true,
-		".lit": true, ".pdb": true, ".txt": true, ".rtf": true, ".djvu": true,
-	}
-
-	// First, discover all author directories
-	authorDirs, err := os.ReadDir(libraryPath)
-	if err != nil {
-		return result
-	}
-
-	var authors []string
-	for _, entry := range authorDirs {
-		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
-			authors = append(authors, entry.Name())
+func ScanCalibreLibrary(path string, ch chan<- CalibreScanProgressMsg) *CalibreScanResult {
+	return operations.ScanCalibre(context.Background(), path, func(current, total int, author string) {
+		select {
+		case ch <- CalibreScanProgressMsg{Current: current, Total: total, Author: author}:
+		default:
 		}
-	}
-
-	result.TotalAuthors = len(authors)
-
-	// Scan each author
-	for i, authorName := range authors {
-		authorPath := filepath.Join(libraryPath, authorName)
-
-		if progressCh != nil {
-			progressCh <- CalibreScanProgressMsg{
-				Current: i + 1,
-				Total:   len(authors),
-				Author:  authorName,
-			}
-		}
-
-		author := CalibreAuthor{
-			Path: authorPath,
-			Name: authorName,
-		}
-
-		// Scan book directories within author
-		bookDirs, err := os.ReadDir(authorPath)
-		if err != nil {
-			continue
-		}
-
-		// Filter to only book subdirectories
-		var bookSubdirs []os.DirEntry
-		for _, entry := range bookDirs {
-			if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
-				bookSubdirs = append(bookSubdirs, entry)
-			}
-		}
-
-		// Check if author directory is empty (no book subdirectories)
-		if len(bookSubdirs) == 0 {
-			result.EmptyAuthors = append(result.EmptyAuthors, authorPath)
-			result.Authors = append(result.Authors, author)
-			continue
-		}
-
-		for _, bookEntry := range bookSubdirs {
-
-			bookPath := filepath.Join(authorPath, bookEntry.Name())
-			book := CalibreBook{
-				AuthorPath: authorPath,
-				Author:     authorName,
-				BookPath:   bookPath,
-				BookTitle:  bookEntry.Name(),
-			}
-
-			// Scan book contents
-			bookContents, err := os.ReadDir(bookPath)
-			if err != nil {
-				continue
-			}
-
-			for _, item := range bookContents {
-				if item.IsDir() {
-					continue
-				}
-
-				name := strings.ToLower(item.Name())
-				ext := strings.ToLower(filepath.Ext(item.Name()))
-
-				// Check for ebook files
-				if ebookExts[ext] {
-					book.EbookFiles = append(book.EbookFiles, item.Name())
-				}
-
-				// Check for cover
-				if name == "cover.jpg" || name == "cover.jpeg" || name == "cover.png" {
-					book.HasCover = true
-				}
-
-				// Check for metadata
-				if name == "metadata.opf" {
-					book.HasOPF = true
-				}
-			}
-
-			author.Books = append(author.Books, book)
-			result.TotalBooks++
-
-			// Categorize
-			if len(book.EbookFiles) == 0 {
-				result.BooksWithoutFiles = append(result.BooksWithoutFiles, book)
-			} else if !book.HasOPF && !book.HasCover {
-				result.BooksWithoutMeta = append(result.BooksWithoutMeta, book)
-			}
-		}
-
-		result.Authors = append(result.Authors, author)
-	}
-
-	result.ScanDuration = time.Since(startTime)
-	return result
-}
-
-// CleanupCalibreLibrary removes book folders that have no ebook files
-// and removes empty author directories
-func CleanupCalibreLibrary(result *CalibreScanResult) ([]string, []string, error) {
-	var cleanedDirs []string
-	var cleanedFiles []string
-
-	// Track author directories that may become empty after removing books
-	authorPaths := make(map[string]bool)
-
-	for _, book := range result.BooksWithoutFiles {
-		// Track the author path for later cleanup
-		authorPaths[book.AuthorPath] = true
-
-		// Remove all files in the book directory
-		entries, err := os.ReadDir(book.BookPath)
-		if err != nil {
-			continue
-		}
-
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				filePath := filepath.Join(book.BookPath, entry.Name())
-				if err := os.Remove(filePath); err == nil {
-					cleanedFiles = append(cleanedFiles, filePath)
-				}
-			}
-		}
-
-		// Remove the book directory
-		if err := os.Remove(book.BookPath); err == nil {
-			cleanedDirs = append(cleanedDirs, book.BookPath)
-		}
-	}
-
-	// After all books are removed, check and remove empty author directories
-	for authorPath := range authorPaths {
-		entries, err := os.ReadDir(authorPath)
-		if err == nil && len(entries) == 0 {
-			if err := os.Remove(authorPath); err == nil {
-				cleanedDirs = append(cleanedDirs, authorPath)
-			}
-		}
-	}
-
-	// Also remove pre-existing empty author directories found during scan
-	for _, authorPath := range result.EmptyAuthors {
-		// Skip if we already tried to remove this one above
-		if authorPaths[authorPath] {
-			continue
-		}
-		// Double-check it's still empty before removing
-		entries, err := os.ReadDir(authorPath)
-		if err == nil && len(entries) == 0 {
-			if err := os.Remove(authorPath); err == nil {
-				cleanedDirs = append(cleanedDirs, authorPath)
-			}
-		}
-	}
-
-	return cleanedDirs, cleanedFiles, nil
+	})
 }

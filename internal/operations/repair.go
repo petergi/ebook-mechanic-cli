@@ -3,8 +3,10 @@ package operations
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/petergi/ebook-mechanic-lib/pkg/ebmlib"
@@ -13,6 +15,7 @@ import (
 // RepairOperation handles ebook repair
 type RepairOperation struct {
 	ctx        context.Context
+	expected   os.FileInfo
 	aggressive bool
 }
 
@@ -57,42 +60,59 @@ func (r *RepairOperation) Execute(filePath string) (*ebmlib.RepairResult, error)
 
 // ExecuteWithPreview performs repair using a pre-generated preview
 func (r *RepairOperation) ExecuteWithPreview(filePath string, preview *ebmlib.RepairPreview, outputPath string) (*ebmlib.RepairResult, error) {
-	ext, err := repairExtension(filePath)
-	if err != nil {
+	if _, err := repairExtension(filePath); err != nil {
 		return nil, err
 	}
-
-	switch ext {
-	case ".epub":
-		return ebmlib.RepairEPUBWithPreviewContext(r.ctx, filePath, preview, outputPath)
-	case ".pdf":
-		return ebmlib.RepairPDFWithPreviewContext(r.ctx, filePath, preview, outputPath)
-	default:
-		return nil, fmt.Errorf("unsupported file type: %s (expected .epub or .pdf)", ext)
-	}
+	return nil, fmt.Errorf("direct repair output is disabled")
 }
 
-// ExecuteWithSaveMode performs a repair and applies the requested save mode.
+// checkedWriter is available in the local library and the next release.
+// Do not fall back to the path-based API that can hide finalization errors.
+type checkedWriter interface {
+	RepairTo(context.Context, string, io.ReaderAt, int64, *ebmlib.RepairPreview, io.Writer) (*ebmlib.RepairResult, error)
+}
+
 func (r *RepairOperation) ExecuteWithSaveMode(filePath string, mode RepairSaveMode, backupDir string) (*ebmlib.RepairResult, string, error) {
-	if _, err := repairExtension(filePath); err != nil {
+	ext, err := repairExtension(filePath)
+	if err != nil {
 		return nil, "", err
 	}
-
-	switch mode {
-	case RepairSaveModeBackupOriginal:
-		result, outputPath, err := r.executeInPlaceWithBackup(filePath, backupDir)
-		return result, outputPath, err
-
-	case RepairSaveModeNoBackup:
-		if backupDir != "" {
-			return nil, "", fmt.Errorf("backup dir is not supported with no-backup mode")
-		}
-		result, outputPath, err := r.executeInPlaceNoBackup(filePath)
-		return result, outputPath, err
-
-	default:
-		return nil, "", fmt.Errorf("unsupported save mode: %s", mode)
+	if err = r.ctx.Err(); err != nil {
+		return nil, "", err
 	}
+	if mode != RepairSaveModeBackupOriginal {
+		return nil, "", fmt.Errorf("verified backup and validation required")
+	}
+	writer, ok := any(ebmlib.RepairOptions{Aggressive: r.aggressive}).(checkedWriter)
+	if !ok {
+		return nil, "", fmt.Errorf("repair disabled: this build needs ebook-mechanic-lib with checked RepairTo support")
+	}
+	result, err := r.publish(filePath, ext, backupDir, writer)
+	if err != nil || result == nil || !result.Success {
+		return result, "", err
+	}
+	return result, filePath, nil
+}
+
+func complete(p *ebmlib.RepairPreview, result *ebmlib.RepairResult) bool {
+	if result == nil || !result.Success || result.Error != nil || len(p.Actions) == 0 || len(p.Actions) != len(result.ActionsApplied) {
+		return false
+	}
+	counts := make(map[[2]string]int)
+	for _, a := range p.Actions {
+		if !a.Automated {
+			return false
+		}
+		counts[[2]string{a.Type, a.Target}]++
+	}
+	for _, a := range result.ActionsApplied {
+		k := [2]string{a.Type, a.Target}
+		counts[k]--
+		if counts[k] < 0 || !a.Automated {
+			return false
+		}
+	}
+	return true
 }
 
 // RepairResult contains the result of a repair operation
@@ -112,133 +132,19 @@ func repairExtension(filePath string) (string, error) {
 	}
 }
 
-func withSuffix(filePath, suffix, dirOverride string) string {
-	base := filepath.Base(filePath)
-	ext := filepath.Ext(base)
-	name := strings.TrimSuffix(base, ext)
-	dir := filepath.Dir(filePath)
-	if dirOverride != "" {
-		dir = dirOverride
+// The EPUB adapter schedules one stub per missing member, even when the
+// manifest and spine both reference it. Collapse only identical stub requests.
+func uniqueStubs(actions []ebmlib.RepairAction) []ebmlib.RepairAction {
+	seen := make(map[string]ebmlib.RepairAction)
+	out := make([]ebmlib.RepairAction, 0, len(actions))
+	for _, a := range actions {
+		if a.Type == "create_xhtml_stub" {
+			if first, ok := seen[a.Target]; ok && reflect.DeepEqual(a, first) {
+				continue
+			}
+			seen[a.Target] = a
+		}
+		out = append(out, a)
 	}
-	return filepath.Join(dir, fmt.Sprintf("%s%s%s", name, suffix, ext))
-}
-
-func (r *RepairOperation) executeInPlaceWithBackup(filePath, backupDir string) (*ebmlib.RepairResult, string, error) {
-	preview, err := r.Preview(filePath)
-	if err != nil {
-		return nil, "", err
-	}
-	if len(preview.Actions) == 0 {
-		return &ebmlib.RepairResult{Success: true, ActionsApplied: []ebmlib.RepairAction{}}, filePath, nil
-	}
-
-	tmpPath, err := tempRepairPath(filePath)
-	if err != nil {
-		return nil, "", err
-	}
-	defer func() {
-		_ = os.Remove(tmpPath)
-	}()
-
-	result, err := r.ExecuteWithPreview(filePath, preview, tmpPath)
-	if err != nil {
-		return nil, "", err
-	}
-	if !result.Success {
-		result.BackupPath = ""
-		return result, filePath, nil
-	}
-
-	backupPath := withSuffix(filePath, "_original", backupDir)
-	if err := os.MkdirAll(filepath.Dir(backupPath), 0755); err != nil {
-		return nil, "", fmt.Errorf("failed to create backup directory: %w", err)
-	}
-	if err := copyFile(filePath, backupPath); err != nil {
-		return nil, "", fmt.Errorf("failed to create backup: %w", err)
-	}
-
-	if err := replaceFile(tmpPath, filePath); err != nil {
-		return nil, "", err
-	}
-
-	result.BackupPath = backupPath
-	return result, filePath, nil
-}
-
-func (r *RepairOperation) executeInPlaceNoBackup(filePath string) (*ebmlib.RepairResult, string, error) {
-	preview, err := r.Preview(filePath)
-	if err != nil {
-		return nil, "", err
-	}
-	if len(preview.Actions) == 0 {
-		return &ebmlib.RepairResult{Success: true, ActionsApplied: []ebmlib.RepairAction{}}, filePath, nil
-	}
-
-	tmpPath, err := tempRepairPath(filePath)
-	if err != nil {
-		return nil, "", err
-	}
-	defer func() {
-		_ = os.Remove(tmpPath)
-	}()
-
-	result, err := r.ExecuteWithPreview(filePath, preview, tmpPath)
-	if err != nil {
-		return nil, "", err
-	}
-	if !result.Success {
-		result.BackupPath = ""
-		return result, filePath, nil
-	}
-
-	if err := replaceFile(tmpPath, filePath); err != nil {
-		return nil, "", err
-	}
-
-	result.BackupPath = ""
-	return result, filePath, nil
-}
-
-func tempRepairPath(filePath string) (string, error) {
-	dir := filepath.Dir(filePath)
-	base := filepath.Base(filePath)
-	ext := filepath.Ext(base)
-	name := strings.TrimSuffix(base, ext)
-	pattern := fmt.Sprintf("%s.repairing-*%s", name, ext)
-
-	tmpFile, err := os.CreateTemp(dir, pattern)
-	if err != nil {
-		return "", err
-	}
-	tmpPath := tmpFile.Name()
-	if err := tmpFile.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Remove(tmpPath); err != nil {
-		return "", err
-	}
-
-	return tmpPath, nil
-}
-
-func replaceFile(src, dst string) error {
-	if err := os.Rename(src, dst); err == nil {
-		return nil
-	}
-	if err := copyFile(src, dst); err != nil {
-		return fmt.Errorf("failed to replace file: %w", err)
-	}
-	if err := os.Remove(src); err != nil {
-		return fmt.Errorf("failed to remove temp file: %w", err)
-	}
-	return nil
-}
-
-func copyFile(src, dst string) error {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(dst, data, 0644)
+	return out
 }

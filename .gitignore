@@ -53,3 +53,7 @@ brk/
 .lint-tmp/
 .lint-cache/
 wiki/
+
+# Local multi-module development
+/go.work
+/go.work.sum

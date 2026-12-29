@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"github.com/petergi/ebook-mechanic-cli/internal/report"
 	"time"
 
 	"github.com/charmbracelet/bubbles/progress"
@@ -13,6 +14,7 @@ import (
 
 // ProgressModel displays progress for ongoing operations
 type ProgressModel struct {
+	RunID       uint64
 	operation   string // "Validating", "Repairing", "Batch Processing"
 	filePath    string
 	current     int
@@ -89,7 +91,7 @@ func (m ProgressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "ctrl+c":
 				// Cancel operation
 				return m, func() tea.Msg {
-					return OperationCancelMsg{}
+					return OperationCancelMsg{RunID: m.RunID}
 				}
 			}
 		}
@@ -105,7 +107,7 @@ func (m ProgressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.total = msg.Total
 		}
 		m.current = msg.Current
-		m.currentFile = msg.CurrentFile
+		m.currentFile = report.Plain(msg.CurrentFile)
 		if m.total > 0 {
 			cmd := m.progress.SetPercent(float64(m.current) / float64(m.total))
 			return m, cmd
@@ -164,7 +166,7 @@ func (m ProgressModel) View() string {
 		if m.currentFile != "" {
 			statusText = "Current: " + m.currentFile
 		} else if m.total == 1 && m.filePath != "" {
-			statusText = "File: " + m.filePath
+			statusText = "File: " + report.Plain(m.filePath)
 		}
 	}
 
@@ -245,16 +247,19 @@ func (m ProgressModel) renderDone() string {
 
 	title := styles.RenderTitle(styles.IconCheck + "  Operation Complete")
 
-	// Success summary in a highlighted box
-	summaryText := m.operation + " completed successfully!"
-	if m.total > 1 {
-		summaryText = fmt.Sprintf("%s completed successfully!\n\nProcessed: %d files", m.operation, m.total)
+	summaryText := m.operation + " complete"
+	color := styles.ColorSuccess
+	if result, ok := m.result.(operations.BatchResult); ok {
+		summaryText = fmt.Sprintf("%s\n%d successful, %d unsuccessful out of %d", m.operation, len(result.Successful), len(result.Failed), result.Total)
+		if len(result.Failed) > 0 || result.Total == 0 {
+			color = styles.ColorError
+			title = styles.RenderTitle("Review required")
+		}
 	}
-
 	summaryBox := lipgloss.NewStyle().
-		Foreground(styles.ColorSuccess).
+		Foreground(color).
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(styles.ColorSuccess).
+		BorderForeground(color).
 		Padding(1, 2).
 		Width(60).
 		Render(summaryText)
@@ -314,6 +319,7 @@ type TickMsg time.Time
 
 // ProgressUpdateMsg updates the progress display
 type ProgressUpdateMsg struct {
+	RunID       uint64
 	Current     int
 	Total       int
 	CurrentFile string
@@ -321,11 +327,12 @@ type ProgressUpdateMsg struct {
 
 // OperationDoneMsg signals that the operation is complete
 type OperationDoneMsg struct {
+	RunID  uint64
 	Result interface{}
 }
 
 // OperationCancelMsg signals that the user wants to cancel
-type OperationCancelMsg struct{}
+type OperationCancelMsg struct{ RunID uint64 }
 
 // ViewReportMsg signals request to view the report
 type ViewReportMsg struct {

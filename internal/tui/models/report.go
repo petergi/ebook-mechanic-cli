@@ -2,7 +2,8 @@ package models
 
 import (
 	"fmt"
-	"os"
+	"github.com/petergi/ebook-mechanic-cli/internal/report"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -340,7 +341,7 @@ func (m ReportModel) renderValidationReport() string {
 			BorderForeground(styles.ColorError).
 			Padding(0, 1).
 			Width(m.width - 8).
-			Render(fmt.Sprintf("%s Error saving report: %v", styles.IconCross, m.saveError))
+			Render(fmt.Sprintf("%s Error saving report: %v", styles.IconCross, report.Plain(fmt.Sprint(m.saveError))))
 	}
 
 	// Overall status in highlighted box
@@ -438,6 +439,9 @@ func (m ReportModel) renderRepairReport() string {
 	var statusColor lipgloss.AdaptiveColor
 	if m.repairResult.Success {
 		statusText = styles.IconCheck + "  Repair successful!"
+		if len(m.repairResult.ActionsApplied) == 0 {
+			statusText = styles.IconCheck + " Already valid, unchanged"
+		}
 		statusColor = styles.ColorSuccess
 		if m.repairResult.BackupPath != "" {
 			statusText += "\n\n" + "Backup created at:\n" + m.makeClickable(m.repairResult.BackupPath)
@@ -446,7 +450,7 @@ func (m ReportModel) renderRepairReport() string {
 		statusText = styles.IconCross + "  Repair failed"
 		statusColor = styles.ColorError
 		if m.repairResult.Error != nil {
-			statusText += "\n\n" + m.repairResult.Error.Error()
+			statusText += "\n\n" + report.Plain(m.repairResult.Error.Error())
 		}
 	}
 
@@ -475,7 +479,7 @@ func (m ReportModel) renderRepairReport() string {
 			BorderForeground(styles.ColorError).
 			Padding(0, 1).
 			Width(m.width - 8).
-			Render(fmt.Sprintf("%s Error saving report: %v", styles.IconCross, m.saveError))
+			Render(fmt.Sprintf("%s Error saving report: %v", styles.IconCross, report.Plain(fmt.Sprint(m.saveError))))
 	}
 
 	// Actions applied in a bordered box
@@ -483,7 +487,7 @@ func (m ReportModel) renderRepairReport() string {
 	if len(m.repairResult.ActionsApplied) > 0 {
 		var actionsList string
 		for _, action := range m.repairResult.ActionsApplied {
-			actionsList += styles.IconCheck + " " + action.Description + "\n"
+			actionsList += styles.IconCheck + " " + report.Plain(action.Description) + "\n"
 		}
 
 		actionsBox = lipgloss.NewStyle().
@@ -614,7 +618,7 @@ func (m ReportModel) renderBatchReport() string {
 			}
 			statusColor = styles.ColorSuccess
 		} else {
-			statusText = fmt.Sprintf("%s  %d/%d repairs succeeded, %d failed, %d system error(s)",
+			statusText = fmt.Sprintf("%s  %d/%d repairs succeeded, %d failed, %d failed or unfinished",
 				styles.IconCross,
 				m.batchResult.RepairsSucceeded,
 				m.batchResult.RepairsAttempted,
@@ -628,7 +632,7 @@ func (m ReportModel) renderBatchReport() string {
 			statusText = styles.IconCheck + "  All files processed successfully!"
 			statusColor = styles.ColorSuccess
 		} else {
-			statusText = fmt.Sprintf("%s  Found %d invalid and %d system error(s)", styles.IconCross, len(m.batchResult.Invalid), len(m.batchResult.Errored))
+			statusText = fmt.Sprintf("%s  Found %d invalid and %d failed or unfinished", styles.IconCross, len(m.batchResult.Invalid), len(m.batchResult.Errored))
 			statusColor = styles.ColorError
 		}
 	}
@@ -658,7 +662,7 @@ func (m ReportModel) renderBatchReport() string {
 			BorderForeground(styles.ColorError).
 			Padding(0, 1).
 			Width(m.width - 8).
-			Render(fmt.Sprintf("%s Error saving report: %v", styles.IconCross, m.saveError))
+			Render(fmt.Sprintf("%s Error saving report: %v", styles.IconCross, report.Plain(fmt.Sprint(m.saveError))))
 	}
 
 	// Summary - different for repair vs validation
@@ -673,7 +677,7 @@ func (m ReportModel) renderBatchReport() string {
 			{"Repairs Succeeded", fmt.Sprintf("%d", m.batchResult.RepairsSucceeded)},
 			{"Repairs Failed", fmt.Sprintf("%d", m.batchResult.RepairsAttempted-m.batchResult.RepairsSucceeded)},
 			{"Repairs No-Op", fmt.Sprintf("%d", m.batchResult.RepairsNoOp)},
-			{"System Errors", fmt.Sprintf("%d", len(m.batchResult.Errored))},
+			{"Failed or unfinished", fmt.Sprintf("%d", len(m.batchResult.Errored))},
 			{"Duration", m.batchResult.Duration.Round(time.Millisecond).String()},
 		}
 		// Add cleanup metrics if present
@@ -689,7 +693,7 @@ func (m ReportModel) renderBatchReport() string {
 			{"Total Files", fmt.Sprintf("%d", m.batchResult.Total)},
 			{"Valid", fmt.Sprintf("%d", len(m.batchResult.Valid))},
 			{"Invalid", fmt.Sprintf("%d", len(m.batchResult.Invalid))},
-			{"System Errors", fmt.Sprintf("%d", len(m.batchResult.Errored))},
+			{"Failed or unfinished", fmt.Sprintf("%d", len(m.batchResult.Errored))},
 			{"Duration", m.batchResult.Duration.Round(time.Millisecond).String()},
 		}
 		// Add cleanup metric if present (validation can also remove system errors)
@@ -856,22 +860,24 @@ func (m ReportModel) formatBatchItem(r operations.Result, category string) strin
 		style = styles.ErrorStyle
 	}
 
-	msg := fmt.Sprintf("%s %s", icon, m.makeClickable(filepath.Base(r.FilePath)))
+	msg := fmt.Sprintf("%s %s", icon, m.makeClickable(r.FilePath))
 
 	switch category {
 	case "invalid":
 		if r.Report != nil && !r.Report.IsValid {
 			msg += fmt.Sprintf(": %d errors", r.Report.ErrorCount())
 		} else if r.Repair != nil && !r.Repair.Success {
-			if r.Repair.Error != nil {
-				msg += ": " + r.Repair.Error.Error()
+			if r.Error != nil {
+				msg += ": " + report.Plain(r.Error.Error())
+			} else if r.Repair.Error != nil {
+				msg += ": " + report.Plain(r.Repair.Error.Error())
 			} else {
 				msg += ": repair failed"
 			}
 		}
 	case "errored":
 		if r.Error != nil {
-			msg += ": " + r.Error.Error()
+			msg += ": " + report.Plain(r.Error.Error())
 		}
 	case "valid":
 		if r.Report != nil {
@@ -989,11 +995,11 @@ func (m ReportModel) formatIssue(issue ebmlib.ValidationError, issueType string)
 		style = "info"
 	}
 
-	header := fmt.Sprintf("%s [%s] %s", icon, issue.Code, issue.Message)
+	header := fmt.Sprintf("%s [%s] %s", icon, report.Plain(issue.Code), report.Plain(issue.Message))
 
 	var location string
 	if issue.Location != nil {
-		location = fmt.Sprintf("  Location: %s", issue.Location.File)
+		location = fmt.Sprintf("  Location: %s", report.Plain(issue.Location.File))
 		if issue.Location.Line > 0 {
 			location += fmt.Sprintf(":%d", issue.Location.Line)
 		}
@@ -1019,11 +1025,11 @@ func (m ReportModel) formatIssue(issue ebmlib.ValidationError, issueType string)
 func (m ReportModel) makeClickable(path string) string {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		return path
+		return report.Plain(path)
 	}
-	fileURL := "file://" + absPath
+	fileURL := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absPath)}).String()
 	// OSC 8 hyperlink format: \x1b]8;;<URL>\x1b\\<TEXT>\x1b]8;;\x1b\\
-	return fmt.Sprintf("\x1b]8;;%s\x1b\\%s\x1b]8;;\x1b\\", fileURL, path)
+	return fmt.Sprintf("\x1b]8;;%s\x1b\\%s\x1b]8;;\x1b\\", fileURL, report.Plain(path))
 }
 
 func (m ReportModel) renderSaveStatusLine() string {
@@ -1031,14 +1037,14 @@ func (m ReportModel) renderSaveStatusLine() string {
 		return styles.SuccessStyle.Render(fmt.Sprintf("%s Saved report: %s", styles.IconCheck, m.makeClickable(m.savedReportPath)))
 	}
 	if m.saveStatusShow && m.saveError != nil {
-		return styles.ErrorStyle.Render(fmt.Sprintf("%s Error saving report: %v", styles.IconCross, m.saveError))
+		return styles.ErrorStyle.Render(fmt.Sprintf("%s Error saving report: %v", styles.IconCross, report.Plain(fmt.Sprint(m.saveError))))
 	}
 	return ""
 }
 
 func (m ReportModel) renderOpenStatusLine() string {
 	if m.openStatusShow && m.openError != nil {
-		return styles.ErrorStyle.Render(fmt.Sprintf("%s Error opening report: %v", styles.IconCross, m.openError))
+		return styles.ErrorStyle.Render(fmt.Sprintf("%s Error opening report: %v", styles.IconCross, report.Plain(fmt.Sprint(m.openError))))
 	}
 	return ""
 }
@@ -1079,12 +1085,6 @@ func (m ReportModel) renderRepairValidationBox() string {
 }
 
 func (m ReportModel) saveReport() (string, error) {
-	// Create reports directory
-	reportDir := "reports"
-	if err := os.MkdirAll(reportDir, 0755); err != nil {
-		return "", err
-	}
-
 	// Generate filename based on timestamp
 	timestamp := time.Now().Format("20060102-150405")
 	var filename string
@@ -1096,21 +1096,21 @@ func (m ReportModel) saveReport() (string, error) {
 		// Basic text formatting for repair
 		var b strings.Builder
 		b.WriteString("=== Repair Report ===\n")
-		b.WriteString(fmt.Sprintf("Generated: %s\n\n", time.Now().Format("2006-01-02 15:04:05")))
+		fmt.Fprintf(&b, "Generated: %s\n\n", time.Now().Format("2006-01-02 15:04:05"))
 		if m.repairResult.Success {
 			b.WriteString("Status: Success\n")
 		} else {
 			b.WriteString("Status: Failed\n")
 			if m.repairResult.Error != nil {
-				b.WriteString(fmt.Sprintf("Error: %v\n", m.repairResult.Error))
+				fmt.Fprintf(&b, "Error: %v\n", report.Plain(fmt.Sprint(m.repairResult.Error)))
 			}
 		}
 		if m.repairResult.BackupPath != "" {
-			b.WriteString(fmt.Sprintf("Backup: %s\n", m.repairResult.BackupPath))
+			fmt.Fprintf(&b, "Backup: %s\n", report.Plain(m.repairResult.BackupPath))
 		}
 		b.WriteString("\nActions Applied:\n")
 		for _, action := range m.repairResult.ActionsApplied {
-			b.WriteString(fmt.Sprintf("- %s\n", action.Description))
+			fmt.Fprintf(&b, "- %s\n", report.Plain(action.Description))
 		}
 		content = b.String()
 	case "batch":
@@ -1119,45 +1119,40 @@ func (m ReportModel) saveReport() (string, error) {
 
 		if m.batchResult.Operation == "repair" {
 			b.WriteString("=== Batch Repair Report ===\n")
-			b.WriteString(fmt.Sprintf("Generated: %s\n\n", time.Now().Format("2006-01-02 15:04:05")))
+			fmt.Fprintf(&b, "Generated: %s\n\n", time.Now().Format("2006-01-02 15:04:05"))
 
 			// Options section
 			b.WriteString("Options:\n")
-			b.WriteString(fmt.Sprintf("  Workers: %d\n", m.batchResult.Options.NumWorkers))
-			b.WriteString(fmt.Sprintf("  Skip Post-Repair Validation: %v\n", m.batchResult.Options.SkipValidation))
-			b.WriteString(fmt.Sprintf("  No Backup: %v\n", m.batchResult.Options.NoBackup))
-			b.WriteString(fmt.Sprintf("  Aggressive Mode: %v\n", m.batchResult.Options.Aggressive))
-			b.WriteString(fmt.Sprintf("  Remove System Errors: %v\n", m.batchResult.Options.RemoveSystemErrors))
-			b.WriteString(fmt.Sprintf("  Move Failed Repairs: %v\n", m.batchResult.Options.MoveFailedRepairs))
-			b.WriteString(fmt.Sprintf("  Cleanup Empty Directories: %v\n\n", m.batchResult.Options.CleanupEmptyDirs))
+			fmt.Fprintf(&b, "  Workers: %d\n", m.batchResult.Options.NumWorkers)
+			fmt.Fprintf(&b, "  Skip Post-Repair Validation: %v\n", m.batchResult.Options.SkipValidation)
+			fmt.Fprintf(&b, "  Aggressive Mode: %v\n", m.batchResult.Options.Aggressive)
 
-			b.WriteString(fmt.Sprintf("Total Files: %d\n", m.batchResult.Total))
-			b.WriteString(fmt.Sprintf("Repairs Attempted: %d\n", m.batchResult.RepairsAttempted))
-			b.WriteString(fmt.Sprintf("Repairs Succeeded: %d\n", m.batchResult.RepairsSucceeded))
-			b.WriteString(fmt.Sprintf("Repairs Failed: %d\n", m.batchResult.RepairsAttempted-m.batchResult.RepairsSucceeded))
-			b.WriteString(fmt.Sprintf("Repairs No-Op: %d\n", m.batchResult.RepairsNoOp))
-			b.WriteString(fmt.Sprintf("System Errors: %d\n", len(m.batchResult.Errored)))
-			b.WriteString(fmt.Sprintf("Duration: %v\n\n", m.batchResult.Duration))
+			fmt.Fprintf(&b, "Total Files: %d\n", m.batchResult.Total)
+			fmt.Fprintf(&b, "Repairs Attempted: %d\n", m.batchResult.RepairsAttempted)
+			fmt.Fprintf(&b, "Repairs Succeeded: %d\n", m.batchResult.RepairsSucceeded)
+			fmt.Fprintf(&b, "Repairs Failed: %d\n", m.batchResult.RepairsAttempted-m.batchResult.RepairsSucceeded)
+			fmt.Fprintf(&b, "Repairs No-Op: %d\n", m.batchResult.RepairsNoOp)
+			fmt.Fprintf(&b, "Failed or unfinished: %d\n", len(m.batchResult.Errored))
+			fmt.Fprintf(&b, "Duration: %v\n\n", m.batchResult.Duration)
 		} else {
 			b.WriteString("=== Batch Validation Report ===\n")
-			b.WriteString(fmt.Sprintf("Generated: %s\n\n", time.Now().Format("2006-01-02 15:04:05")))
+			fmt.Fprintf(&b, "Generated: %s\n\n", time.Now().Format("2006-01-02 15:04:05"))
 
 			// Options section
 			b.WriteString("Options:\n")
-			b.WriteString(fmt.Sprintf("  Workers: %d\n", m.batchResult.Options.NumWorkers))
-			b.WriteString(fmt.Sprintf("  Remove System Errors: %v\n\n", m.batchResult.Options.RemoveSystemErrors))
+			fmt.Fprintf(&b, "  Workers: %d\n", m.batchResult.Options.NumWorkers)
 
-			b.WriteString(fmt.Sprintf("Total Files: %d\n", m.batchResult.Total))
-			b.WriteString(fmt.Sprintf("Valid: %d\n", len(m.batchResult.Valid)))
-			b.WriteString(fmt.Sprintf("Invalid: %d\n", len(m.batchResult.Invalid)))
-			b.WriteString(fmt.Sprintf("System Errors: %d\n", len(m.batchResult.Errored)))
-			b.WriteString(fmt.Sprintf("Duration: %v\n\n", m.batchResult.Duration))
+			fmt.Fprintf(&b, "Total Files: %d\n", m.batchResult.Total)
+			fmt.Fprintf(&b, "Valid: %d\n", len(m.batchResult.Valid))
+			fmt.Fprintf(&b, "Invalid: %d\n", len(m.batchResult.Invalid))
+			fmt.Fprintf(&b, "Failed or unfinished: %d\n", len(m.batchResult.Errored))
+			fmt.Fprintf(&b, "Duration: %v\n\n", m.batchResult.Duration)
 		}
 
 		if len(m.batchResult.Errored) > 0 {
-			b.WriteString("System Errors:\n")
+			b.WriteString("Failed or unfinished:\n")
 			for _, r := range m.batchResult.Errored {
-				b.WriteString(fmt.Sprintf("- %s: %v\n", filepath.Base(r.FilePath), r.Error))
+				fmt.Fprintf(&b, "- %s: %v\n", report.Plain(r.FilePath), report.Plain(fmt.Sprint(r.Error)))
 			}
 			b.WriteString("\n")
 		}
@@ -1165,9 +1160,9 @@ func (m ReportModel) saveReport() (string, error) {
 		if len(m.batchResult.Invalid) > 0 {
 			b.WriteString("Invalid Files:\n")
 			for _, r := range m.batchResult.Invalid {
-				b.WriteString(fmt.Sprintf("- %s: ", filepath.Base(r.FilePath)))
+				fmt.Fprintf(&b, "- %s: ", report.Plain(r.FilePath))
 				if r.Report != nil && !r.Report.IsValid {
-					b.WriteString(fmt.Sprintf("%d errors\n", r.Report.ErrorCount()))
+					fmt.Fprintf(&b, "%d errors\n", r.Report.ErrorCount())
 				} else if r.Repair != nil && !r.Repair.Success {
 					b.WriteString("repair failed\n")
 				} else {
@@ -1180,16 +1175,23 @@ func (m ReportModel) saveReport() (string, error) {
 		if len(m.batchResult.Valid) > 0 {
 			b.WriteString("Valid Files:\n")
 			for _, r := range m.batchResult.Valid {
-				b.WriteString(fmt.Sprintf("- %s\n", filepath.Base(r.FilePath)))
+				fmt.Fprintf(&b, "- %s\n", report.Plain(r.FilePath))
 			}
 			b.WriteString("\n")
 		}
 
+		for _, group := range [][]operations.Result{m.batchResult.Valid, m.batchResult.Failed} {
+			for _, r := range group {
+				if r.Repair != nil && r.Repair.BackupPath != "" {
+					fmt.Fprintf(&b, "%s (%s) backup %s\n", report.Plain(r.FilePath), r.Status, report.Plain(r.Repair.BackupPath))
+				}
+			}
+		}
 		// Post-processing cleanup sections
 		if len(m.batchResult.RemovedFiles) > 0 {
-			b.WriteString("Files Removed (System Errors):\n")
+			b.WriteString("Files Removed (Failed or unfinished):\n")
 			for _, path := range m.batchResult.RemovedFiles {
-				b.WriteString(fmt.Sprintf("- %s\n", filepath.Base(path)))
+				fmt.Fprintf(&b, "- %s\n", filepath.Base(path))
 			}
 			b.WriteString("\n")
 		}
@@ -1197,7 +1199,7 @@ func (m ReportModel) saveReport() (string, error) {
 		if len(m.batchResult.MovedFiles) > 0 {
 			b.WriteString("Files Moved to INVALID:\n")
 			for _, path := range m.batchResult.MovedFiles {
-				b.WriteString(fmt.Sprintf("- %s\n", filepath.Base(path)))
+				fmt.Fprintf(&b, "- %s\n", filepath.Base(path))
 			}
 			b.WriteString("\n")
 		}
@@ -1208,34 +1210,24 @@ func (m ReportModel) saveReport() (string, error) {
 		// but for now simple text output
 		var b strings.Builder
 		b.WriteString("=== Validation Report ===\n")
-		b.WriteString(fmt.Sprintf("Generated: %s\n\n", time.Now().Format("2006-01-02 15:04:05")))
-		b.WriteString(fmt.Sprintf("File: %s\n", m.report.FilePath))
-		b.WriteString(fmt.Sprintf("Status: %v\n\n", m.report.IsValid))
+		fmt.Fprintf(&b, "Generated: %s\n\n", time.Now().Format("2006-01-02 15:04:05"))
+		fmt.Fprintf(&b, "File: %s\n", report.Plain(m.report.FilePath))
+		fmt.Fprintf(&b, "Status: %v\n\n", m.report.IsValid)
 		b.WriteString("Summary:\n")
-		b.WriteString(fmt.Sprintf("- Errors: %d\n", m.report.ErrorCount()))
-		b.WriteString(fmt.Sprintf("- Warnings: %d\n", m.report.WarningCount()))
-		b.WriteString(fmt.Sprintf("- Info: %d\n\n", m.report.InfoCount()))
+		fmt.Fprintf(&b, "- Errors: %d\n", m.report.ErrorCount())
+		fmt.Fprintf(&b, "- Warnings: %d\n", m.report.WarningCount())
+		fmt.Fprintf(&b, "- Info: %d\n\n", m.report.InfoCount())
 
 		if len(m.report.Errors) > 0 {
 			b.WriteString("Errors:\n")
 			for _, err := range m.report.Errors {
-				b.WriteString(fmt.Sprintf("- [%s] %s\n", err.Code, err.Message))
+				fmt.Fprintf(&b, "- [%s] %s\n", report.Plain(err.Code), report.Plain(err.Message))
 			}
 		}
 		content = b.String()
 	}
 
-	path := filepath.Join(reportDir, filename)
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		return "", err
-	}
-
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return path, nil
-	}
-
-	return absPath, nil
+	return report.Save(strings.TrimSuffix(filename, ".txt")+"-*.txt", content)
 }
 
 // ReportSaveMsg is sent when a report is saved

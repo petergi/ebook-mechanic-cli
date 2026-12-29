@@ -3,8 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	safe "github.com/petergi/ebook-mechanic-cli/internal/report"
 	"io"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -67,7 +67,7 @@ func (f *TextFormatter) FormatValidation(report *ebmlib.ValidationReport) string
 	// Header
 	b.WriteString(f.header("Validation Report"))
 	b.WriteString("\n")
-	b.WriteString(f.field("File", report.FilePath))
+	b.WriteString(f.field("File", safe.Plain(report.FilePath)))
 	b.WriteString("\n")
 
 	// Overall status
@@ -122,19 +122,23 @@ func (f *TextFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib
 
 	// Status
 	if result.Success {
-		b.WriteString(f.success("✓ Repair successful!"))
+		if len(result.ActionsApplied) == 0 {
+			b.WriteString(f.success("✓ Already valid, unchanged"))
+		} else {
+			b.WriteString(f.success("✓ Repair successful!"))
+		}
 	} else {
 		b.WriteString(f.error("✗ Repair failed"))
 		if result.Error != nil {
 			b.WriteString("\n")
-			b.WriteString(f.error(result.Error.Error()))
+			b.WriteString(f.error(safe.Plain(result.Error.Error())))
 		}
 	}
 	b.WriteString("\n\n")
 
 	// Backup path
 	if result.BackupPath != "" {
-		b.WriteString(f.field("Backup", result.BackupPath))
+		b.WriteString(f.field("Backup", safe.Plain(result.BackupPath)))
 		b.WriteString("\n")
 	}
 
@@ -142,7 +146,7 @@ func (f *TextFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib
 	if len(result.ActionsApplied) > 0 {
 		b.WriteString(f.subheader("Actions Applied"))
 		for _, action := range result.ActionsApplied {
-			b.WriteString(f.success("  ✓ " + action.Description))
+			b.WriteString(f.success("  ✓ " + safe.Plain(action.Description)))
 			b.WriteString("\n")
 		}
 		b.WriteString("\n")
@@ -163,23 +167,23 @@ func (f *TextFormatter) formatIssue(issue ebmlib.ValidationError, issueType stri
 		switch issueType {
 		case "error":
 			icon = color.RedString("✗")
-			prefix = color.RedString("[%s]", issue.Code)
+			prefix = color.RedString("[%s]", safe.Plain(issue.Code))
 		case "warning":
 			icon = color.YellowString("⚠")
-			prefix = color.YellowString("[%s]", issue.Code)
+			prefix = color.YellowString("[%s]", safe.Plain(issue.Code))
 		case "info":
 			icon = color.CyanString("ℹ")
-			prefix = color.CyanString("[%s]", issue.Code)
+			prefix = color.CyanString("[%s]", safe.Plain(issue.Code))
 		}
 	} else {
 		icon = "•"
-		prefix = fmt.Sprintf("[%s]", issue.Code)
+		prefix = fmt.Sprintf("[%s]", safe.Plain(issue.Code))
 	}
 
-	line := fmt.Sprintf("  %s %s %s\n", icon, prefix, issue.Message)
+	line := fmt.Sprintf("  %s %s %s\n", icon, prefix, safe.Plain(issue.Message))
 
 	if issue.Location != nil {
-		location := fmt.Sprintf("      Location: %s", issue.Location.File)
+		location := fmt.Sprintf("      Location: %s", safe.Plain(issue.Location.File))
 		if issue.Location.Line > 0 {
 			location += fmt.Sprintf(":%d", issue.Location.Line)
 		}
@@ -243,8 +247,11 @@ func (f *TextFormatter) FormatBatchValidation(result *operations.BatchResult, su
 	b.WriteString(f.field("Total Files", fmt.Sprintf("%d", result.Total)))
 	b.WriteString(f.field("Valid", fmt.Sprintf("%d", len(result.Valid))))
 	b.WriteString(f.field("Invalid", fmt.Sprintf("%d", len(result.Invalid))))
-	if len(result.Errored) > 0 {
-		b.WriteString(f.field("System Errors", fmt.Sprintf("%d", len(result.Errored))))
+	if n := len(result.Errored) - result.Unfinished(); n > 0 {
+		b.WriteString(f.field("System Errors", fmt.Sprintf("%d", n)))
+	}
+	if n := result.Unfinished(); n > 0 {
+		fmt.Fprintf(&b, "Unfinished: %d\n", n)
 	}
 	b.WriteString(f.field("Duration", result.Duration.Round(time.Millisecond).String()))
 	b.WriteString("\n")
@@ -256,7 +263,7 @@ func (f *TextFormatter) FormatBatchValidation(result *operations.BatchResult, su
 		b.WriteString(f.error(fmt.Sprintf("✗ Found %d invalid file(s)", len(result.Invalid))))
 		if len(result.Errored) > 0 {
 			b.WriteString("\n")
-			b.WriteString(f.error(fmt.Sprintf("⚠ Encountered %d system error(s)", len(result.Errored))))
+			b.WriteString(f.error(fmt.Sprintf("⚠ Encountered %d failed or unfinished file(s)", len(result.Errored))))
 		}
 	}
 	b.WriteString("\n\n")
@@ -267,13 +274,13 @@ func (f *TextFormatter) FormatBatchValidation(result *operations.BatchResult, su
 
 		// List system errors first
 		for _, r := range result.Errored {
-			fileName := filepath.Base(r.FilePath)
-			b.WriteString(f.error(fmt.Sprintf("  ⚠ %s: System Error: %s\n", fileName, r.Error)))
+			fileName := safe.Plain(r.FilePath)
+			b.WriteString(f.error(fmt.Sprintf("  ⚠ %s: %s: %s\n", fileName, r.Status, safe.Plain(fmt.Sprint(r.Error)))))
 		}
 
 		// List invalid files
 		for _, r := range result.Invalid {
-			fileName := filepath.Base(r.FilePath)
+			fileName := safe.Plain(r.FilePath)
 			if r.Report != nil && !r.Report.IsValid {
 				b.WriteString(f.error(fmt.Sprintf("  ✗ %s: %d errors\n", fileName, r.Report.ErrorCount())))
 			}
@@ -294,25 +301,28 @@ func (f *TextFormatter) FormatBatchRepair(result *operations.BatchResult, summar
 	// Summary
 	b.WriteString(f.subheader("Summary"))
 	b.WriteString(f.field("Total Files", fmt.Sprintf("%d", result.Total)))
-	b.WriteString(f.field("Successfully Repaired", fmt.Sprintf("%d", len(result.Valid))))
+	b.WriteString(f.field("Successfully Repaired", fmt.Sprintf("%d", result.RepairsSucceeded)))
 	b.WriteString(f.field("Repair Failed", fmt.Sprintf("%d", len(result.Invalid))))
 	if result.RepairsNoOp > 0 {
 		b.WriteString(f.field("No-Op Repairs", fmt.Sprintf("%d", result.RepairsNoOp)))
 	}
-	if len(result.Errored) > 0 {
-		b.WriteString(f.field("System Errors", fmt.Sprintf("%d", len(result.Errored))))
+	if n := len(result.Errored) - result.Unfinished(); n > 0 {
+		b.WriteString(f.field("System Errors", fmt.Sprintf("%d", n)))
+	}
+	if n := result.Unfinished(); n > 0 {
+		fmt.Fprintf(&b, "Unfinished: %d\n", n)
 	}
 	b.WriteString(f.field("Duration", result.Duration.Round(time.Millisecond).String()))
 	b.WriteString("\n")
 
 	// Overall status
 	if len(result.Invalid) == 0 && len(result.Errored) == 0 {
-		b.WriteString(f.success("✓ All files repaired successfully!"))
+		b.WriteString(f.success("✓ All files verified."))
 	} else {
-		b.WriteString(f.error(fmt.Sprintf("✗ %d file(s) failed to repair", len(result.Invalid))))
+		b.WriteString(f.error(fmt.Sprintf("✗ %d file(s) failed to repair", len(result.Failed))))
 		if len(result.Errored) > 0 {
 			b.WriteString("\n")
-			b.WriteString(f.error(fmt.Sprintf("⚠ Encountered %d system error(s)", len(result.Errored))))
+			b.WriteString(f.error(fmt.Sprintf("⚠ Encountered %d failed or unfinished file(s)", len(result.Errored))))
 		}
 	}
 	b.WriteString("\n\n")
@@ -323,22 +333,33 @@ func (f *TextFormatter) FormatBatchRepair(result *operations.BatchResult, summar
 
 		// List system errors first
 		for _, r := range result.Errored {
-			fileName := filepath.Base(r.FilePath)
-			b.WriteString(f.error(fmt.Sprintf("  ⚠ %s: System Error: %s\n", fileName, r.Error)))
+			fileName := safe.Plain(r.FilePath)
+			b.WriteString(f.error(fmt.Sprintf("  ⚠ %s: %s: %s\n", fileName, r.Status, safe.Plain(fmt.Sprint(r.Error)))))
 		}
 
 		// List failed repairs
 		for _, r := range result.Invalid {
-			fileName := filepath.Base(r.FilePath)
+			fileName := safe.Plain(r.FilePath)
 			errMsg := "unknown error"
-			if r.Repair != nil && r.Repair.Error != nil {
-				errMsg = r.Repair.Error.Error()
+			if r.Error != nil {
+				errMsg = safe.Plain(r.Error.Error())
+			} else if r.Repair != nil && r.Repair.Error != nil {
+				errMsg = safe.Plain(r.Repair.Error.Error())
 			}
 			b.WriteString(f.error(fmt.Sprintf("  ✗ %s: %s\n", fileName, errMsg)))
 		}
 		b.WriteString("\n")
 	}
 
+	if !summaryOnly {
+		for _, group := range [][]operations.Result{result.Valid, result.Failed} {
+			for _, row := range group {
+				if row.Repair != nil && row.Repair.BackupPath != "" {
+					fmt.Fprintf(&b, "- %s (%s) backup %s\n", safe.Plain(row.FilePath), row.Status, safe.Plain(row.Repair.BackupPath))
+				}
+			}
+		}
+	}
 	return b.String()
 }
 
@@ -380,13 +401,16 @@ func (f *JSONFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib
 
 func (f *JSONFormatter) FormatBatchValidation(result *operations.BatchResult, summaryOnly bool) string {
 	output := map[string]interface{}{
-		"total":      result.Total,
+		"total":    result.Total,
+		"repaired": result.RepairsSucceeded, "unchanged": result.RepairsNoOp, "invalid": len(result.Invalid), "errored": len(result.Errored),
 		"successful": len(result.Successful),
 		"failed":     len(result.Failed),
 		"no_op":      result.RepairsNoOp,
 		"duration":   result.Duration.Milliseconds(),
 	}
 
+	output["outcomes"] = result.Counts
+	output["unfinished"] = result.Unfinished()
 	if !summaryOnly {
 		output["results"] = result
 	}
@@ -400,12 +424,15 @@ func (f *JSONFormatter) FormatBatchValidation(result *operations.BatchResult, su
 
 func (f *JSONFormatter) FormatBatchRepair(result *operations.BatchResult, summaryOnly bool) string {
 	output := map[string]interface{}{
-		"total":      result.Total,
+		"total":    result.Total,
+		"repaired": result.RepairsSucceeded, "unchanged": result.RepairsNoOp, "invalid": len(result.Invalid), "errored": len(result.Errored),
 		"successful": len(result.Successful),
 		"failed":     len(result.Failed),
 		"duration":   result.Duration.Milliseconds(),
 	}
 
+	output["outcomes"] = result.Counts
+	output["unfinished"] = result.Unfinished()
 	if !summaryOnly {
 		output["results"] = result
 	}
@@ -425,7 +452,7 @@ func (f *MarkdownFormatter) FormatValidation(report *ebmlib.ValidationReport) st
 
 	// Header
 	b.WriteString("# Validation Report\n\n")
-	b.WriteString(fmt.Sprintf("**File:** `%s`\n\n", report.FilePath))
+	fmt.Fprintf(&b, "**File:** `%s`\n\n", safe.Markdown(report.FilePath))
 
 	// Status
 	if report.IsValid {
@@ -438,9 +465,9 @@ func (f *MarkdownFormatter) FormatValidation(report *ebmlib.ValidationReport) st
 	b.WriteString("## Summary\n\n")
 	b.WriteString("| Type | Count |\n")
 	b.WriteString("|------|-------|\n")
-	b.WriteString(fmt.Sprintf("| Errors | %d |\n", report.ErrorCount()))
-	b.WriteString(fmt.Sprintf("| Warnings | %d |\n", report.WarningCount()))
-	b.WriteString(fmt.Sprintf("| Info | %d |\n\n", report.InfoCount()))
+	fmt.Fprintf(&b, "| Errors | %d |\n", report.ErrorCount())
+	fmt.Fprintf(&b, "| Warnings | %d |\n", report.WarningCount())
+	fmt.Fprintf(&b, "| Info | %d |\n\n", report.InfoCount())
 
 	// Issues
 	if len(report.Errors) > 0 {
@@ -478,24 +505,28 @@ func (f *MarkdownFormatter) FormatRepair(result *ebmlib.RepairResult, report *eb
 
 	// Status
 	if result.Success {
-		b.WriteString("**Status:** ✅ Repair Successful\n\n")
+		if len(result.ActionsApplied) == 0 {
+			b.WriteString("**Status:** Already valid, unchanged\n\n")
+		} else {
+			b.WriteString("**Status:** ✅ Repair Successful\n\n")
+		}
 	} else {
 		b.WriteString("**Status:** ❌ Repair Failed\n\n")
 		if result.Error != nil {
-			b.WriteString(fmt.Sprintf("**Error:** %s\n\n", result.Error.Error()))
+			fmt.Fprintf(&b, "**Error:** %s\n\n", safe.Markdown(result.Error.Error()))
 		}
 	}
 
 	// Backup
 	if result.BackupPath != "" {
-		b.WriteString(fmt.Sprintf("**Backup:** `%s`\n\n", result.BackupPath))
+		fmt.Fprintf(&b, "**Backup:** `%s`\n\n", safe.Markdown(result.BackupPath))
 	}
 
 	// Actions
 	if len(result.ActionsApplied) > 0 {
 		b.WriteString("## Actions Applied\n\n")
 		for _, action := range result.ActionsApplied {
-			b.WriteString(fmt.Sprintf("- ✅ %s\n", action.Description))
+			fmt.Fprintf(&b, "- ✅ %s\n", safe.Markdown(action.Description))
 		}
 		b.WriteString("\n")
 	}
@@ -510,10 +541,10 @@ func (f *MarkdownFormatter) FormatRepair(result *ebmlib.RepairResult, report *eb
 }
 
 func (f *MarkdownFormatter) formatIssue(issue ebmlib.ValidationError) string {
-	line := fmt.Sprintf("- **[%s]** %s", issue.Code, issue.Message)
+	line := fmt.Sprintf("- **[%s]** %s", safe.Markdown(issue.Code), safe.Markdown(issue.Message))
 
 	if issue.Location != nil {
-		location := fmt.Sprintf("`%s", issue.Location.File)
+		location := fmt.Sprintf("`%s", safe.Markdown(issue.Location.File))
 		if issue.Location.Line > 0 {
 			location += fmt.Sprintf(":%d", issue.Location.Line)
 		}
@@ -534,30 +565,33 @@ func (f *MarkdownFormatter) FormatBatchValidation(result *operations.BatchResult
 	b.WriteString("## Summary\n\n")
 	b.WriteString("| Metric | Value |\n")
 	b.WriteString("|--------|-------|\n")
-	b.WriteString(fmt.Sprintf("| Total Files | %d |\n", result.Total))
-	b.WriteString(fmt.Sprintf("| Successful | %d |\n", len(result.Successful)))
-	b.WriteString(fmt.Sprintf("| Failed | %d |\n", len(result.Failed)))
+	fmt.Fprintf(&b, "| Total Files | %d |\n", result.Total)
+	fmt.Fprintf(&b, "| Successful | %d |\n", len(result.Successful))
+	fmt.Fprintf(&b, "| Failed | %d |\n", len(result.Failed))
 	if result.RepairsNoOp > 0 {
-		b.WriteString(fmt.Sprintf("| No-Op Repairs | %d |\n", result.RepairsNoOp))
+		fmt.Fprintf(&b, "| No-Op Repairs | %d |\n", result.RepairsNoOp)
 	}
-	b.WriteString(fmt.Sprintf("| Duration | %s |\n\n", result.Duration.Round(time.Millisecond)))
+	if n := result.Unfinished(); n > 0 {
+		fmt.Fprintf(&b, "| Unfinished | %d |\n", n)
+	}
+	fmt.Fprintf(&b, "| Duration | %s |\n\n", result.Duration.Round(time.Millisecond))
 
 	// Status
 	if len(result.Failed) == 0 {
 		b.WriteString("**Status:** ✅ All files valid\n\n")
 	} else {
-		b.WriteString(fmt.Sprintf("**Status:** ❌ %d file(s) have errors\n\n", len(result.Failed)))
+		fmt.Fprintf(&b, "**Status:** ❌ %d file(s) have errors\n\n", len(result.Failed))
 	}
 
 	// Failed files
 	if !summaryOnly && len(result.Failed) > 0 {
 		b.WriteString("## Failed Files\n\n")
 		for _, r := range result.Failed {
-			fileName := filepath.Base(r.FilePath)
+			fileName := safe.Markdown(r.FilePath)
 			if r.Error != nil {
-				b.WriteString(fmt.Sprintf("- ❌ **%s**: %s\n", fileName, r.Error))
+				fmt.Fprintf(&b, "- ❌ **%s**: %s\n", fileName, safe.Markdown(fmt.Sprint(r.Error)))
 			} else if r.Report != nil && !r.Report.IsValid {
-				b.WriteString(fmt.Sprintf("- ❌ **%s**: %d errors\n", fileName, r.Report.ErrorCount()))
+				fmt.Fprintf(&b, "- ❌ **%s**: %d errors\n", fileName, r.Report.ErrorCount())
 			}
 		}
 		b.WriteString("\n")
@@ -576,36 +610,49 @@ func (f *MarkdownFormatter) FormatBatchRepair(result *operations.BatchResult, su
 	b.WriteString("## Summary\n\n")
 	b.WriteString("| Metric | Value |\n")
 	b.WriteString("|--------|-------|\n")
-	b.WriteString(fmt.Sprintf("| Total Files | %d |\n", result.Total))
-	b.WriteString(fmt.Sprintf("| Successful | %d |\n", len(result.Successful)))
-	b.WriteString(fmt.Sprintf("| Failed | %d |\n", len(result.Failed)))
-	b.WriteString(fmt.Sprintf("| Duration | %s |\n\n", result.Duration.Round(time.Millisecond)))
+	fmt.Fprintf(&b, "| Total Files | %d |\n", result.Total)
+	fmt.Fprintf(&b, "| Successful | %d |\n", len(result.Successful))
+	fmt.Fprintf(&b, "| Failed | %d |\n", len(result.Failed))
+	if n := result.Unfinished(); n > 0 {
+		fmt.Fprintf(&b, "| Unfinished | %d |\n", n)
+	}
+	fmt.Fprintf(&b, "| Duration | %s |\n\n", result.Duration.Round(time.Millisecond))
 
+	fmt.Fprintf(&b, "Repaired %d, unchanged %d.\n\n", result.RepairsSucceeded, result.RepairsNoOp)
 	// Status
 	if len(result.Failed) == 0 {
-		b.WriteString("**Status:** ✅ All files repaired successfully\n\n")
+		b.WriteString("**Status:** ✅ All files verified\n\n")
 	} else {
-		b.WriteString(fmt.Sprintf("**Status:** ❌ %d file(s) failed to repair\n\n", len(result.Failed)))
+		fmt.Fprintf(&b, "**Status:** ❌ %d file(s) failed to repair\n\n", len(result.Failed))
 	}
 
 	// Failed files
 	if !summaryOnly && len(result.Failed) > 0 {
 		b.WriteString("## Failed Files\n\n")
 		for _, r := range result.Failed {
-			fileName := filepath.Base(r.FilePath)
+			fileName := safe.Markdown(r.FilePath)
 			if r.Error != nil {
-				b.WriteString(fmt.Sprintf("- ❌ **%s**: %s\n", fileName, r.Error))
+				fmt.Fprintf(&b, "- ❌ **%s**: %s\n", fileName, safe.Markdown(fmt.Sprint(r.Error)))
 			} else if r.Repair != nil && !r.Repair.Success {
 				errMsg := "unknown error"
 				if r.Repair.Error != nil {
-					errMsg = r.Repair.Error.Error()
+					errMsg = safe.Markdown(r.Repair.Error.Error())
 				}
-				b.WriteString(fmt.Sprintf("- ❌ **%s**: %s\n", fileName, errMsg))
+				fmt.Fprintf(&b, "- ❌ **%s**: %s\n", fileName, errMsg)
 			}
 		}
 		b.WriteString("\n")
 	}
 
+	if !summaryOnly {
+		for _, group := range [][]operations.Result{result.Valid, result.Failed} {
+			for _, row := range group {
+				if row.Repair != nil && row.Repair.BackupPath != "" {
+					fmt.Fprintf(&b, "- %s (%s) backup %s\n", safe.Markdown(row.FilePath), row.Status, safe.Markdown(row.Repair.BackupPath))
+				}
+			}
+		}
+	}
 	return b.String()
 }
 

@@ -9,41 +9,18 @@ ebook-mechanic-cli is a CLI tool for ebook processing and management, written in
 - `cmd/ebm/` holds the CLI entrypoint.
 - `internal/operations/` contains validation/repair/batch orchestration.
 - `internal/tui/` contains the Bubble Tea app coordinator, models, and styles.
-- `pkg/` exposes reusable packages.
 - `docs/` contains architecture and ADRs.
 - Build artifacts go to `build/` and `dist/`.
 - Completion scripts are generated into `completions/`.
-- HTML reports and markdown reports follow patterns `*.html` and `ebook_mechanic_report_*.md`.
 - Temporary test data is stored in `test-library/`.
 
 ## Build, Test, and Development Commands
 
-Build:
-
-- `go build -o ebook-mechanic`
-
-Run:
-
-- `go run main.go [command] [flags]`
-
-Testing:
-
-- `go test ./...`
-- `go test -cover ./...`
-- `go test -run TestName ./path/to/package`
-- `go test -v ./...`
-- `go test -coverprofile=coverage.out ./...`
-- `go tool cover -html=coverage.out`
-
-Linting:
-
-- `golangci-lint run`
-
-Build for Multiple Platforms:
-
-- Linux: `GOOS=linux GOARCH=amd64 go build -o ebook-mechanic-linux`
-- macOS: `GOOS=darwin GOARCH=amd64 go build -o ebook-mechanic-darwin`
-- Windows: `GOOS=windows GOARCH=amd64 go build -o ebook-mechanic-windows.exe`
+- Build the local binary with `make build`. The executable is `build/ebm`.
+- Check the standalone module and the optional local library workspace separately.
+- Run `make check` and `make docs-links`.
+- Run `make coverage-check` to enforce the per-package release requirement.
+- Exercise file changes only on generated books in temporary directories.
 
 ## Coding Style & Naming Conventions
 

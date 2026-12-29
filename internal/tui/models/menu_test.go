@@ -9,10 +9,9 @@ import (
 func TestNewMenuModel(t *testing.T) {
 	m := NewMenuModel()
 
-	if len(m.options) != 8 {
-		t.Errorf("Expected 8 options, got %d", len(m.options))
+	if len(m.options) == 0 {
+		t.Fatal("missing menu")
 	}
-
 	if m.selected != 0 {
 		t.Errorf("Expected selected to be 0, got %d", m.selected)
 	}
@@ -21,8 +20,8 @@ func TestNewMenuModel(t *testing.T) {
 		t.Errorf("Expected first option to be 'validate', got '%s'", m.options[0].Action)
 	}
 
-	if m.options[7].Action != "quit" {
-		t.Errorf("Expected last option to be 'quit', got '%s'", m.options[7].Action)
+	if m.options[len(m.options)-1].Action != "quit" {
+		t.Errorf("Expected last option to be 'quit', got '%s'", m.options[len(m.options)-1].Action)
 	}
 }
 
@@ -53,7 +52,7 @@ func TestMenuModel_Update_NavigateUp(t *testing.T) {
 
 func TestMenuModel_Update_WrappingDown(t *testing.T) {
 	m := NewMenuModel()
-	m.selected = 7 // Last option
+	m.selected = len(m.options) - 1 // Last option
 
 	// Navigate down (should wrap to 0)
 	updatedModel, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
@@ -78,6 +77,7 @@ func TestMenuModel_Update_WrappingUp(t *testing.T) {
 }
 
 func TestMenuModel_Update_VimKeys(t *testing.T) {
+	last := len(NewMenuModel().options) - 1
 	tests := []struct {
 		name     string
 		key      string
@@ -86,8 +86,8 @@ func TestMenuModel_Update_VimKeys(t *testing.T) {
 	}{
 		{"j moves down", "j", 0, 1},
 		{"k moves up", "k", 1, 0},
-		{"j wraps at bottom", "j", 7, 0},
-		{"k wraps at top", "k", 0, 7},
+		{"j wraps at bottom", "j", last, 0},
+		{"k wraps at top", "k", 0, last},
 	}
 
 	for _, tt := range tests {
@@ -129,7 +129,7 @@ func TestMenuModel_Update_SelectOption(t *testing.T) {
 
 func TestMenuModel_Update_QuitOption(t *testing.T) {
 	m := NewMenuModel()
-	m.selected = 7 // Quit option
+	m.selected = len(m.options) - 1 // Quit option
 
 	updatedModel, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = updatedModel.(MenuModel)
@@ -177,28 +177,19 @@ func TestMenuModel_Update_WindowSize(t *testing.T) {
 func TestMenuModel_SelectedAction(t *testing.T) {
 	m := NewMenuModel()
 
-	tests := []struct {
-		selected int
-		expected string
-	}{
-		{0, "validate"},
-		{1, "repair"},
-		{2, "multi-validate"},
-		{3, "multi-repair"},
-		{4, "batch-validate"},
-		{5, "batch-repair"},
-		{6, "settings"},
-		{7, "quit"},
-	}
-
-	for _, tt := range tests {
-		m.selected = tt.selected
+	expected := map[string]bool{"validate": true, "repair": true, "multi-validate": true, "multi-repair": true, "batch-validate": true, "batch-repair": true, "calibre-cleanup": true, "settings": true, "quit": true}
+	for i := range m.options {
+		m.selected = i
 		action := m.SelectedAction()
-
-		if action != tt.expected {
-			t.Errorf("Expected action '%s', got '%s'", tt.expected, action)
+		if !expected[action] {
+			t.Fatalf("unexpected or duplicate action %q", action)
 		}
+		delete(expected, action)
 	}
+	if len(expected) != 0 {
+		t.Errorf("missing actions %v", expected)
+	}
+
 }
 
 func TestMenuModel_SelectedAction_OutOfBounds(t *testing.T) {
