@@ -247,16 +247,7 @@ func (bp *BatchProcessor) Execute(files []string, op OperationType) []Result {
 				}
 			}
 			if bp.config.SummaryOnly || bp.config.StoreDetail != nil {
-				if r.Report != nil {
-					r.Report = &ebmlib.ValidationReport{IsValid: r.Report.IsValid, FilePath: r.FilePath}
-				}
-				if r.Repair != nil {
-					r.Repair.Report = nil
-					if len(r.Repair.ActionsApplied) > 0 {
-						r.applied = true
-						r.Repair.ActionsApplied = nil
-					}
-				}
+				r.discardDetails()
 			}
 			results[f.index] = r
 			bp.progress(ProgressUpdate{Completed: done, Total: n, Current: r.FilePath})
@@ -409,3 +400,16 @@ func AggregateResults(results []Result, duration time.Duration, operation Operat
 }
 
 func (b *BatchResult) Unfinished() int { return b.Counts["cancelled"] + b.Counts["skipped"] }
+
+func (r *Result) discardDetails() {
+	if r.Report != nil {
+		r.Report = &ebmlib.ValidationReport{IsValid: r.Report.IsValid, FilePath: r.FilePath}
+	}
+	if r.Repair != nil {
+		r.Repair.Report = nil
+		if len(r.Repair.ActionsApplied) > 0 {
+			r.applied = true
+			r.Repair.ActionsApplied = nil
+		}
+	}
+}
