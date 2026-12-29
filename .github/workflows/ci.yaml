@@ -83,6 +83,9 @@ jobs:
         run: |
           test "$(go env GOOS)/$(go env GOARCH)" = "$TARGET"
           go build -trimpath -mod=readonly -o "$OUTPUT" ./cmd/ebm
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            test "$("./$OUTPUT" --version)" = "ebm version $GITHUB_REF_NAME"
+          fi
           "./$OUTPUT" validate internal/operations/testdata/minimal.epub
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           govulncheck -mode=binary "$OUTPUT"

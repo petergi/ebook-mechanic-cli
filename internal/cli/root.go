@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/petergi/ebook-mechanic-cli/internal/report"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/spf13/cobra"
+
+	"github.com/petergi/ebook-mechanic-cli/internal/report"
 )
 
 var errUnsuccessful = errors.New("one or more books failed")
@@ -25,13 +27,21 @@ type RootFlags struct {
 	MaxErrors   int
 }
 
+func buildVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
+
 // NewRootCmd creates the root command for the CLI
 func NewRootCmd() *cobra.Command {
 	flags := &RootFlags{}
 
 	cmd := &cobra.Command{
-		Use:   "ebm",
-		Short: "Validate and repair EPUB and PDF files",
+		Use:     "ebm",
+		Version: buildVersion(),
+		Short:   "Validate and repair EPUB and PDF files",
 		Long: `ebm - Ebook Mechanic CLI
 
 Validate and repair EPUB and PDF files with comprehensive reporting.

@@ -11,9 +11,14 @@ small EPUB. These examples use the local binary.
 
 ~~~sh
 make build
+./build/ebm --version
 ./build/ebm validate internal/operations/testdata/minimal.epub
 ./build/ebm --help
 ~~~
+
+The `--version` flag prints the CLI module version embedded by Go. A local
+build may report a development version or a version based on a Git revision.
+Include this output when reporting an issue.
 
 Starting the binary without arguments opens the interactive menu. Passing a book
 or directory directly runs validation. The [command guide](docs/CLI_REFERENCE.md)
@@ -22,7 +27,7 @@ covers batch selection, standard input, output and automation. See the
 
 ## Before repairing
 
-- The pinned ebook-mechanic-lib v0.4.0 includes checked repair output.
+- The pinned ebook-mechanic-lib v0.4.2 includes checked repair output.
   In-place repair requires a macOS volume supporting cloning and atomic
   name exchange. Other platforms support validation and reporting.
 - Use an unmanaged copy with no other writers. Close readers and editors.

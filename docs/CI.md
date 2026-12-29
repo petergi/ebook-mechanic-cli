@@ -14,8 +14,13 @@ rehearse a native repair on generated books with the pinned library and follow
 the [testing guide](TESTING.md).
 
 The artifact jobs build for macOS arm64 and amd64, Linux amd64 and Windows amd64.
-Each runner checks the target, validates a sample EPUB, scans the binary and
-records a SHA-256 digest. The release publishing job downloads the tested
+Each runner checks the target. For a `v*` tag, it also checks that the new
+binary prints exactly `ebm version <tag>` when given `--version`, including
+the tag's leading `v`. A mismatch stops that job before upload and blocks
+release publication. Branch and pull request builds skip this comparison.
+
+Each runner validates a sample EPUB, scans the binary and records a SHA-256
+digest. The release publishing job downloads the tested
 artifacts, checks their digests and attaches the binaries and `SHA256SUMS`
 to the GitHub release. Only that job has repository write access.
 

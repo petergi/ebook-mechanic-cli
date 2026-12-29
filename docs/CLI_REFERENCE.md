@@ -54,7 +54,9 @@ an empty selection or malformed options cannot start a batch repair.
 
 ## Reports
 
-Select text, json or markdown with --format. Standard output is the default.
+For validation and repair, select text, json or markdown with --format.
+Standard output is the default. Recovery and quarantine print their own
+messages and reject report formatting, output and issue filter flags.
 The --output option reserves a new .txt, .md, .markdown or .json report.
 Its extension does not select the format. The flags --min-severity, --severity
 and --max-errors filter displayed issues. Explicit severities take precedence.
@@ -65,8 +67,9 @@ Batch JSON defaults to the legacy layout. With --format json and --json-version 
 the `files` array is ordered by path. The counts `successful`, `failed` and `unfinished`
 sum to `planned`. Unfinished includes skipped and cancelled. Individual status
 values are valid, unchanged, repaired, invalid, manual_required, failed, cancelled,
-skipped and recovery_required. Duration is measured in milliseconds. A row can
-carry a diagnostic, backup, actions, validation and issue counts before and after
+skipped and recovery_required. The batch field `duration_ms` uses milliseconds.
+The `Duration` field in an individual validation report uses nanoseconds.
+A row can carry a diagnostic, backup, actions, validation and issue counts before and after
 filtering. [Outcome meanings](ERROR_CODES.md) explain what to inspect.
 A scan failure returns an error before file outcomes are available.
 
