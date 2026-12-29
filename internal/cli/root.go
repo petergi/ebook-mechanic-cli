@@ -96,7 +96,7 @@ Validate and repair EPUB and PDF files with comprehensive reporting.
 	cmd.AddCommand(newValidateCmd(flags))
 	cmd.AddCommand(newRepairCmd(flags))
 	cmd.AddCommand(newBatchCmd(flags))
-	addQuarantine(cmd)
+	addFileCommands(cmd)
 	cmd.AddCommand(NewCompletionCmd(cmd))
 
 	cmd.SetOut(os.Stdout)

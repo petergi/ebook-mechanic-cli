@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"github.com/petergi/ebook-mechanic-cli/internal/operations"
 	"io"
 	"os"
 	"path/filepath"
@@ -98,5 +99,51 @@ func TestReviewCommand(t *testing.T) {
 	}
 	if b, e := os.ReadFile(filepath.Join(folder, "metadata.opf")); e != nil || string(b) != "data" {
 		t.Fatal(e)
+	}
+}
+
+func TestRecoverCommand(t *testing.T) {
+	root := t.TempDir()
+	book := filepath.Join(root, "test.pdf")
+	data, err := os.ReadFile("../operations/testdata/no_eof.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(book, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := operations.NewRepairOperation(t.Context()).Execute(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(w io.Writer, args ...string) error {
+		cmd := NewRootCmd()
+		cmd.SetOut(w)
+		cmd.SetArgs(append([]string{"recover", book}, args...))
+		return cmd.ExecuteContext(t.Context())
+	}
+	backup := result.BackupPath
+	var out bytes.Buffer
+	for _, bad := range [][]string{nil, {"--backup", "missing"}, {"--backup", backup, "--format", "json"}} {
+		if e := invoke(&out, bad...); e == nil {
+			t.Fatal(bad)
+		}
+	}
+	if e := invoke(&out, "--backup", backup); e != nil || !strings.Contains(out.String(), "Preview only") || !strings.Contains(out.String(), "verified candidate") {
+		t.Fatal(out.String(), e)
+	}
+	for _, fail := range []bool{true, false} {
+		path := filepath.Join(t.TempDir(), "review.pdf")
+		var writer io.Writer = &out
+		if fail {
+			writer = &approvalWriter{failAt: "copied"}
+		}
+		e := invoke(writer, "--backup", backup, "--copy-to", path)
+		if fail != errors.Is(e, io.ErrShortWrite) || !fail && e != nil {
+			t.Fatal(e)
+		}
+		if b, e := os.ReadFile(path); e != nil || !bytes.Equal(b, data) {
+			t.Fatal("copy differs", e)
+		}
 	}
 }

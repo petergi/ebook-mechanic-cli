@@ -24,15 +24,17 @@ covers batch selection, standard input, output and automation. See the
 
 - The pinned ebook-mechanic-lib v0.4.0 includes checked repair output.
   In-place repair requires a macOS volume supporting cloning and atomic
-  name exchange. Other platforms support validation only.
+  name exchange. Other platforms support validation and reporting.
 - Use an unmanaged copy with no other writers. Close readers and editors.
   Links, ambiguous paths, managed Calibre collections and inaccessible backups
   block repair. Aggressive repair can discard content even if validation passes.
-- Each invalid book gets a private recovery directory under
+- For each book that reaches backup creation, repair makes a private directory under
   .ebm/backups in its parent or a specified same-volume backup base.
   Failed attempts can retain snapshots and candidates. Keep those files until
   review. Read [repair and recovery](docs/adr/0008-verified-repair.md) before
-  restoring a book or retrying an interrupted operation.
+  restoring a book or retrying an interrupted operation. On macOS, the
+  recovery command can check the recorded state and copy the verified
+  original to a new file without replacing the live book.
 
 ## Upgrading scripts
 
@@ -49,4 +51,5 @@ guide describes the restrictions. There is no automatic cleanup step.
 ## Development
 
 [Architecture](docs/ARCHITECTURE.md) · [Tests](docs/TESTING.md) ·
-[Automation](docs/CI.md) · [Decisions](docs/ADR_INDEX.md)
+[Automation](docs/CI.md) · [Decisions](docs/ADR_INDEX.md) ·
+[Outcomes](docs/ERROR_CODES.md) · [Validation scope](docs/SPECS.md)

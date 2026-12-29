@@ -1,6 +1,8 @@
 # 0008 · Verified repair with recoverable originals
 
-This policy supersedes the optional in-place safeguards in decision 0007.
+## Status
+
+Accepted. This policy supersedes the optional in-place safeguards in decision 0007.
 In-place repair requires a private backup and a fully validated candidate.
 Remove backup and validation bypass flags from scripts. The output flag is for
 new reports only. Use validation to inspect an input without repairing it.
@@ -22,10 +24,17 @@ exchange and may hold an incomplete candidate on failure. Keep both.
 The intent record names the source, backup and exchange paths and their
 SHA-256 digests. A committed record confirms a completed exchange.
 
-After interruption compare the live book with the two digests in intent.json.
-An original match means the original is present. A candidate match calls for
-validation and inspection before accepting the repair. If neither digest
-matches, preserve the later edits and investigate. With no intent record,
-that attempt did not start an exchange. Recover the verified snapshot into a
-fresh destination for review. Never overwrite a later edit or retry a repair
-just to recreate a report.
+After an interruption, preview the state using the macOS recovery command
+described in the [command guide](../CLI_REFERENCE.md). It checks the original
+snapshot against `intent.json` and compares the live book with both digests.
+
+| Observation | Interpretation |
+| --- | --- |
+| Original matches | The original is present at the live path. |
+| Candidate matches | The repaired bytes are present. Revalidation and manual inspection matter even if the committed record is missing. |
+| Neither matches | Preserve later edits and investigate. Automatic recovery refuses this state. |
+| Intent missing | There is no verified exchange plan for this attempt. Retain everything for manual inspection. |
+
+With a verified record, the optional copy operation clones the snapshot to a
+new location on the same volume. It never swaps the original back into place.
+Do not retry a repair merely to recreate a failed report.

@@ -40,7 +40,7 @@ Repairs run in-place by default. Backup and validation are required.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&flags.backupDir, "backup-dir", "", "Directory for backup files (default: same as input)")
+	cmd.Flags().StringVar(&flags.backupDir, "backup-dir", "", "Base for .ebm/backups (default: input directory)")
 	cmd.Flags().BoolVar(&flags.aggressive, "aggressive", false, "Enable aggressive repairs (may drop content/structure)")
 
 	return cmd

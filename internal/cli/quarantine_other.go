@@ -4,4 +4,4 @@ package cli
 
 import "github.com/spf13/cobra"
 
-func addQuarantine(*cobra.Command) {}
+func addFileCommands(*cobra.Command) {}

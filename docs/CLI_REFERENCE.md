@@ -17,14 +17,18 @@ status 1 because the test folder deliberately includes invalid books.
 The validate and repair commands each take one book. A lone book path means
 validate. A directory means recursive batch validation. Use a single dash and
 the type option for standard input. Accepted types are epub and pdf.
-Standard input is streamed to a private temporary file. Inputs are limited to
+Standard input is streamed to a private temporary file. Validation inputs are limited to
 256 MiB, with declared EPUB sizes of at most 64 MiB per member and 512 MiB total.
 
 Repair always verifies the candidate and protects the original. Validation-only
 builds return an error for repair. An already valid book is unchanged. An
 unresolved book, incomplete action list or failed verification cannot be published.
-The backup base selected by --backup-dir must be on the source volume.
+By default the backup base is the book's parent directory. The base selected
+by `--backup-dir` must be on the source volume. Each snapshot uses the original
+basename inside a private `.ebm/backups/repair-*` directory under that base.
 Use --aggressive only after deciding that missing content is an acceptable risk.
+Single-file validation and repair use deadlines of 30 and 60 seconds respectively.
+Cancellation can wait on a blocking library or filesystem call.
 See [recovery](adr/0008-verified-repair.md).
 
 ## Batch selection and scheduling
@@ -54,21 +58,51 @@ Select text, json or markdown with --format. Standard output is the default.
 The --output option reserves a new .txt, .md, .markdown or .json report.
 Its extension does not select the format. The flags --min-severity, --severity
 and --max-errors filter displayed issues. Explicit severities take precedence.
-Zero means no error limit. Filtering leaves the overall verdict intact.
+Accepted severities are info, warning and error. Zero means no error limit. Filtering leaves the overall verdict intact.
 The --verbose flag adds run details to standard error.
 
 Batch JSON defaults to the legacy layout. With --format json and --json-version 2,
-the files array is ordered by path. The counts successful, failed and unfinished
-sum to planned. Unfinished includes skipped and cancelled. Individual status
+the `files` array is ordered by path. The counts `successful`, `failed` and `unfinished`
+sum to `planned`. Unfinished includes skipped and cancelled. Individual status
 values are valid, unchanged, repaired, invalid, manual_required, failed, cancelled,
 skipped and recovery_required. Duration is measured in milliseconds. A row can
 carry a diagnostic, backup, actions, validation and issue counts before and after
-filtering. A scan failure returns an error before file outcomes are available.
+filtering. [Outcome meanings](ERROR_CODES.md) explain what to inspect.
+A scan failure returns an error before file outcomes are available.
 
 Status 0 means all requested processing and reporting succeeded. Status 1
 includes invalid books, unsupported operations, interruptions and reporting
 failures. After a report failure inspect the listed recovery locations before
-doing anything else.
+doing anything else. A delivery failure can leave an empty or partial report.
+Use a fresh filename and check the exit status before consuming JSON.
+
+### Large JSON reports
+
+For detailed batches, select JSON version 2. Completed file details go to a private
+temporary file and are copied to the report in sorted path order. Memory still
+includes the paths, recovery information and active work. Allow temporary space
+for the detailed rows in addition to the final report. A staging failure stops
+new work and returns an error. Check reported backups before retrying repairs.
+Summary mode skips the temporary file. Legacy JSON and human-readable detailed
+reports retain their results in memory.
+
+## Recover a book on macOS
+
+Use the `recover` command with the live book as its positional argument and
+the exact snapshot file from the repair report as `--backup`. The default
+is a read-only preview. Keep the original directory layout and the adjacent
+`intent.json`. Recovery verifies the recorded paths and original digest,
+compares the live bytes with the original and candidate digests and revalidates
+a matching repaired candidate. Later edits require manual review.
+
+To inspect the original separately, add `--copy-to` with a fresh path on the
+same volume. Keep the original extension and select an existing, unmanaged
+parent directory. This creates a copy of the original, which may still have
+the defects that prompted repair. Existing destinations are refused. The
+live book and repair records remain in place. If the command reports a copy
+was created but verification failed, keep it separate and investigate
+before using it. See the
+[recovery decision](adr/0008-verified-repair.md) for interrupted exchanges.
 
 ## Reversible quarantine on macOS
 
@@ -87,12 +121,8 @@ with --unmanaged and --restore to review undo. Include --empty again if needed.
 Restoring requires its own --apply and fresh approval. A changed folder or
 occupied destination stops the move. Keep other applications closed throughout.
 
-### Large JSON reports
+## Shell completion
 
-For detailed batches, select JSON version 2. Completed file details go to a private
-temporary file and are copied to the report in sorted path order. Memory still
-includes the paths, recovery information and active work. Allow temporary space
-for the detailed rows in addition to the final report. A staging failure stops
-new work and returns an error. Check reported backups before retrying repairs.
-Summary mode skips the temporary file. Legacy JSON and human-readable detailed
-reports retain their results in memory.
+The completion command accepts bash, zsh, fish or powershell. It sends the
+generated script to standard output. Review the script before loading it
+into a shell.

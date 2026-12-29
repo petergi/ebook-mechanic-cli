@@ -10,7 +10,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func addQuarantine(root *cobra.Command) {
+func addFileCommands(root *cobra.Command) {
+	root.AddCommand(newRecoverCmd())
 	var unmanaged, empty, apply, restore bool
 	cmd := &cobra.Command{
 		Use:   "quarantine <folder>",
@@ -75,4 +76,33 @@ func addQuarantine(root *cobra.Command) {
 	cmd.Flags().BoolVar(&restore, "restore", false, "Restore one quarantined folder to its recorded origin")
 	cmd.Flags().BoolVar(&apply, "apply", false, "Prompt for approval after displaying the plan")
 	root.AddCommand(cmd)
+}
+
+func newRecoverCmd() *cobra.Command {
+	var backup, output string
+	cmd := &cobra.Command{Use: "recover <book>", Short: "Verify a repair record or copy its original to a new path", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if backup == "" {
+			return fmt.Errorf("select the original snapshot with --backup")
+		}
+		for _, name := range []string{"output", "format", "min-severity", "max-errors", "severity"} {
+			if cmd.Flags().Changed(name) {
+				return fmt.Errorf("--%s is not supported with recover", name)
+			}
+		}
+		state, err := operations.RecoverBook(cmd.Context(), args[0], backup, output)
+		if err != nil {
+			return err
+		}
+		if output == "" {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Preview only. %q has %s. Original verified at %q. No files changed.\n", args[0], state, backup)
+			return err
+		}
+		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "%q has %s. Original copied to %q.\n", args[0], state, output); err != nil {
+			return fmt.Errorf("original copied to %q, output failed: %w", output, err)
+		}
+		return nil
+	}}
+	cmd.Flags().StringVar(&backup, "backup", "", "Original snapshot beside intent.json")
+	cmd.Flags().StringVar(&output, "copy-to", "", "Copy the original to a new file on the same volume")
+	return cmd
 }
