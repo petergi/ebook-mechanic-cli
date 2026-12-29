@@ -9,18 +9,18 @@ import (
 )
 
 func main() {
-	// If no arguments provided, run interactive TUI
-	// Otherwise, run CLI mode
-	if len(os.Args) == 1 {
-		if err := tui.Run(); err != nil {
+	dispatch(os.Args, tui.Run, cli.Execute, os.Exit)
+}
+
+func dispatch(args []string, interactive, command func() error, exit func(int)) {
+	if len(args) == 1 {
+		if err := interactive(); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
-
-	// CLI mode
-	if err := cli.Execute(); err != nil {
-		os.Exit(1)
+	if err := command(); err != nil {
+		exit(1)
 	}
 }

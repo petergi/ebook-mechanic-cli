@@ -35,3 +35,31 @@ func TestProcessExit(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatch(t *testing.T) {
+	for _, mode := range []string{"tui", "cli"} {
+		for _, failure := range []bool{false, true} {
+			args := []string{"ebm"}
+			if mode == "cli" {
+				args = append(args, "validate")
+			}
+			var calls []string
+			invoke := func(m string) error {
+				calls = append(calls, m)
+				if failure {
+					return os.ErrInvalid
+				}
+				return nil
+			}
+			code := 0
+			dispatch(args, func() error { return invoke("tui") }, func() error { return invoke("cli") }, func(c int) { code = c })
+			if len(calls) != 1 || calls[0] != mode || code != 0 && code != 1 || (code == 1) != failure {
+				t.Fatal(mode, calls, code)
+			}
+		}
+	}
+	old := os.Args
+	defer func() { os.Args = old }()
+	os.Args = []string{"ebm", "--help"}
+	main()
+}

@@ -25,16 +25,15 @@ func Write(f *os.File, content string) error {
 }
 
 func Save(pattern, content string) (string, error) {
-	const dir = "reports"
+	return saveIn("reports", pattern, content)
+}
+func saveIn(dir, pattern, content string) (string, error) {
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
 	st, err := os.Lstat(dir)
-	if err != nil {
-		return "", err
-	}
-	if !st.IsDir() {
-		return "", fmt.Errorf("reports must be a directory, not a link")
+	if err != nil || !st.IsDir() {
+		return "", errors.Join(errors.New("reports must be an accessible directory without links"), err)
 	}
 	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {

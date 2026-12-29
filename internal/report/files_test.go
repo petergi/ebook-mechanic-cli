@@ -81,3 +81,10 @@ func TestSaveRejectsPathComponents(t *testing.T) {
 		t.Fatal("accepted path in file pattern")
 	}
 }
+
+func TestMissingReportParent(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if path, err := saveIn("missing/reports", "r-*.txt", "contents"); path != "" || !os.IsNotExist(err) {
+		t.Fatal(path, err)
+	}
+}
