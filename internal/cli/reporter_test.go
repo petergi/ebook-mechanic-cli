@@ -265,13 +265,24 @@ func TestFilterAndOutputBoundaries(t *testing.T) {
 	if len(got.Errors) != 1 || len(r.Errors) != 2 || got.Metadata["title"] != "retained" || !got.ValidationTime.Equal(r.ValidationTime) {
 		t.Fatal(got)
 	}
-	out := opts.Formatter.FormatBatchValidation(b, false)
+	out, formatErr := opts.Formatter.FormatBatchValidation(b, false)
+	if formatErr != nil {
+		t.Fatal(formatErr)
+	}
 	if !json.Valid([]byte(out)) || !strings.Contains(out, "read failure") || strings.Contains(out, "second") {
 		t.Fatal(out)
 	}
 	for _, format := range []OutputFormat{FormatMarkdown, FormatText} {
 		f := NewFormatter(format, false)
-		out = f.FormatValidation(r) + f.FormatBatchValidation(b, false)
+		single, e := f.FormatValidation(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		batch, e := f.FormatBatchValidation(b, false)
+		if e != nil {
+			t.Fatal(e)
+		}
+		out = single + batch
 		if strings.Contains(out, "\x1b") || strings.Contains(out, "\n<script>") || format == FormatMarkdown && strings.Contains(out, "[x](bad)") {
 			t.Fatal(out)
 		}

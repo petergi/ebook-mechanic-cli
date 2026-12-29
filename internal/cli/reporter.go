@@ -176,9 +176,7 @@ func WriteReport(report *ebmlib.ValidationReport, opts *ReportOptions) error {
 	filtered := opts.Filter.FilterReport(report)
 
 	// Format the report
-	content := opts.Formatter.FormatValidation(filtered)
-
-	return opts.write(content)
+	return opts.write(opts.Formatter.FormatValidation(filtered))
 }
 
 // WriteRepairReport writes a formatted repair result
@@ -194,9 +192,7 @@ func WriteRepairReport(result *ebmlib.RepairResult, report *ebmlib.ValidationRep
 	}
 
 	// Format the repair result
-	content := opts.Formatter.FormatRepair(result, filtered)
-
-	return opts.write(content)
+	return opts.write(opts.Formatter.FormatRepair(result, filtered))
 }
 
 // WriteBatchValidationReport writes a formatted batch validation result
@@ -209,9 +205,7 @@ func WriteBatchValidationReport(result *operations.BatchResult, opts *ReportOpti
 		return opts.writeV2(result)
 	}
 	// Format the batch result
-	content := opts.Formatter.FormatBatchValidation(opts.filteredBatch(result), opts.SummaryOnly)
-
-	return opts.write(content)
+	return opts.write(opts.Formatter.FormatBatchValidation(opts.filteredBatch(result), opts.SummaryOnly))
 }
 
 // WriteBatchRepairReport writes a formatted batch repair result
@@ -224,9 +218,7 @@ func WriteBatchRepairReport(result *operations.BatchResult, opts *ReportOptions)
 		return opts.writeV2(result)
 	}
 	// Format the batch result
-	content := opts.Formatter.FormatBatchRepair(opts.filteredBatch(result), opts.SummaryOnly)
-
-	return opts.write(content)
+	return opts.write(opts.Formatter.FormatBatchRepair(opts.filteredBatch(result), opts.SummaryOnly))
 }
 
 // Reserve before the first mutation and retain the open handle through delivery.
@@ -247,7 +239,10 @@ func (o *ReportOptions) close() {
 		o.destination = nil
 	}
 }
-func (o *ReportOptions) write(content string) error {
+func (o *ReportOptions) write(content string, formatErr error) error {
+	if formatErr != nil {
+		return fmt.Errorf("format report: %w", formatErr)
+	}
 	if o.OutputPath == "" {
 		return WriteOutput(os.Stdout, content)
 	}

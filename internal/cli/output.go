@@ -38,10 +38,10 @@ func ParseFormat(s string) (OutputFormat, error) {
 
 // Formatter defines the interface for output formatters
 type Formatter interface {
-	FormatValidation(report *ebmlib.ValidationReport) string
-	FormatRepair(result *ebmlib.RepairResult, report *ebmlib.ValidationReport) string
-	FormatBatchValidation(result *operations.BatchResult, summaryOnly bool) string
-	FormatBatchRepair(result *operations.BatchResult, summaryOnly bool) string
+	FormatValidation(report *ebmlib.ValidationReport) (string, error)
+	FormatRepair(result *ebmlib.RepairResult, report *ebmlib.ValidationReport) (string, error)
+	FormatBatchValidation(result *operations.BatchResult, summaryOnly bool) (string, error)
+	FormatBatchRepair(result *operations.BatchResult, summaryOnly bool) (string, error)
 }
 
 // NewFormatter creates a formatter based on format and options
@@ -61,7 +61,7 @@ type TextFormatter struct {
 	ColorEnabled bool
 }
 
-func (f *TextFormatter) FormatValidation(report *ebmlib.ValidationReport) string {
+func (f *TextFormatter) FormatValidation(report *ebmlib.ValidationReport) (string, error) {
 	var b strings.Builder
 
 	// Header
@@ -110,10 +110,10 @@ func (f *TextFormatter) FormatValidation(report *ebmlib.ValidationReport) string
 		b.WriteString("\n")
 	}
 
-	return b.String()
+	return b.String(), nil
 }
 
-func (f *TextFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib.ValidationReport) string {
+func (f *TextFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib.ValidationReport) (string, error) {
 	var b strings.Builder
 
 	// Header
@@ -155,10 +155,14 @@ func (f *TextFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib
 	// Include validation report if present
 	if report != nil {
 		b.WriteString("\n")
-		b.WriteString(f.FormatValidation(report))
+		validation, err := f.FormatValidation(report)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(validation)
 	}
 
-	return b.String()
+	return b.String(), nil
 }
 
 func (f *TextFormatter) formatIssue(issue ebmlib.ValidationError, issueType string) string {
@@ -235,7 +239,7 @@ func (f *TextFormatter) muted(s string) string {
 	return s
 }
 
-func (f *TextFormatter) FormatBatchValidation(result *operations.BatchResult, summaryOnly bool) string {
+func (f *TextFormatter) FormatBatchValidation(result *operations.BatchResult, summaryOnly bool) (string, error) {
 	var b strings.Builder
 
 	// Header
@@ -288,10 +292,10 @@ func (f *TextFormatter) FormatBatchValidation(result *operations.BatchResult, su
 		b.WriteString("\n")
 	}
 
-	return b.String()
+	return b.String(), nil
 }
 
-func (f *TextFormatter) FormatBatchRepair(result *operations.BatchResult, summaryOnly bool) string {
+func (f *TextFormatter) FormatBatchRepair(result *operations.BatchResult, summaryOnly bool) (string, error) {
 	var b strings.Builder
 
 	// Header
@@ -360,21 +364,18 @@ func (f *TextFormatter) FormatBatchRepair(result *operations.BatchResult, summar
 			}
 		}
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 // JSONFormatter formats output as JSON
 type JSONFormatter struct{}
 
-func (f *JSONFormatter) FormatValidation(report *ebmlib.ValidationReport) string {
+func (f *JSONFormatter) FormatValidation(report *ebmlib.ValidationReport) (string, error) {
 	data, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
-		return fmt.Sprintf(`{"error": "failed to marshal report: %s"}`, err)
-	}
-	return string(data)
+	return string(data), err
 }
 
-func (f *JSONFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib.ValidationReport) string {
+func (f *JSONFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib.ValidationReport) (string, error) {
 	output := map[string]interface{}{
 		"success":         result.Success,
 		"actions_applied": result.ActionsApplied,
@@ -393,13 +394,10 @@ func (f *JSONFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib
 	}
 
 	data, err := json.MarshalIndent(output, "", "  ")
-	if err != nil {
-		return fmt.Sprintf(`{"error": "failed to marshal result: %s"}`, err)
-	}
-	return string(data)
+	return string(data), err
 }
 
-func (f *JSONFormatter) FormatBatchValidation(result *operations.BatchResult, summaryOnly bool) string {
+func (f *JSONFormatter) FormatBatchValidation(result *operations.BatchResult, summaryOnly bool) (string, error) {
 	output := map[string]interface{}{
 		"total":    result.Total,
 		"repaired": result.RepairsSucceeded, "unchanged": result.RepairsNoOp, "invalid": len(result.Invalid), "errored": len(result.Errored),
@@ -416,13 +414,10 @@ func (f *JSONFormatter) FormatBatchValidation(result *operations.BatchResult, su
 	}
 
 	data, err := json.MarshalIndent(output, "", "  ")
-	if err != nil {
-		return fmt.Sprintf(`{"error": "failed to marshal batch result: %s"}`, err)
-	}
-	return string(data)
+	return string(data), err
 }
 
-func (f *JSONFormatter) FormatBatchRepair(result *operations.BatchResult, summaryOnly bool) string {
+func (f *JSONFormatter) FormatBatchRepair(result *operations.BatchResult, summaryOnly bool) (string, error) {
 	output := map[string]interface{}{
 		"total":    result.Total,
 		"repaired": result.RepairsSucceeded, "unchanged": result.RepairsNoOp, "invalid": len(result.Invalid), "errored": len(result.Errored),
@@ -438,16 +433,13 @@ func (f *JSONFormatter) FormatBatchRepair(result *operations.BatchResult, summar
 	}
 
 	data, err := json.MarshalIndent(output, "", "  ")
-	if err != nil {
-		return fmt.Sprintf(`{"error": "failed to marshal batch result: %s"}`, err)
-	}
-	return string(data)
+	return string(data), err
 }
 
 // MarkdownFormatter formats output as GitHub-flavored Markdown
 type MarkdownFormatter struct{}
 
-func (f *MarkdownFormatter) FormatValidation(report *ebmlib.ValidationReport) string {
+func (f *MarkdownFormatter) FormatValidation(report *ebmlib.ValidationReport) (string, error) {
 	var b strings.Builder
 
 	// Header
@@ -494,10 +486,10 @@ func (f *MarkdownFormatter) FormatValidation(report *ebmlib.ValidationReport) st
 		b.WriteString("\n")
 	}
 
-	return b.String()
+	return b.String(), nil
 }
 
-func (f *MarkdownFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib.ValidationReport) string {
+func (f *MarkdownFormatter) FormatRepair(result *ebmlib.RepairResult, report *ebmlib.ValidationReport) (string, error) {
 	var b strings.Builder
 
 	// Header
@@ -534,10 +526,14 @@ func (f *MarkdownFormatter) FormatRepair(result *ebmlib.RepairResult, report *eb
 	// Validation report
 	if report != nil {
 		b.WriteString("---\n\n")
-		b.WriteString(f.FormatValidation(report))
+		validation, err := f.FormatValidation(report)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(validation)
 	}
 
-	return b.String()
+	return b.String(), nil
 }
 
 func (f *MarkdownFormatter) formatIssue(issue ebmlib.ValidationError) string {
@@ -555,7 +551,7 @@ func (f *MarkdownFormatter) formatIssue(issue ebmlib.ValidationError) string {
 	return line + "\n"
 }
 
-func (f *MarkdownFormatter) FormatBatchValidation(result *operations.BatchResult, summaryOnly bool) string {
+func (f *MarkdownFormatter) FormatBatchValidation(result *operations.BatchResult, summaryOnly bool) (string, error) {
 	var b strings.Builder
 
 	// Header
@@ -597,10 +593,10 @@ func (f *MarkdownFormatter) FormatBatchValidation(result *operations.BatchResult
 		b.WriteString("\n")
 	}
 
-	return b.String()
+	return b.String(), nil
 }
 
-func (f *MarkdownFormatter) FormatBatchRepair(result *operations.BatchResult, summaryOnly bool) string {
+func (f *MarkdownFormatter) FormatBatchRepair(result *operations.BatchResult, summaryOnly bool) (string, error) {
 	var b strings.Builder
 
 	// Header
@@ -653,7 +649,7 @@ func (f *MarkdownFormatter) FormatBatchRepair(result *operations.BatchResult, su
 			}
 		}
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 // WriteOutput writes formatted output to a writer or file

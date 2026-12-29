@@ -53,7 +53,10 @@ func TestTextFormatter_FormatValidation(t *testing.T) {
 		},
 	}
 
-	output := f.FormatValidation(report)
+	output, err := f.FormatValidation(report)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if !strings.Contains(output, "Validation Report") {
 		t.Error("Output missing title")
@@ -73,7 +76,10 @@ func TestJSONFormatter_FormatValidation(t *testing.T) {
 		IsValid:  true,
 	}
 
-	output := f.FormatValidation(report)
+	output, err := f.FormatValidation(report)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var parsed ebmlib.ValidationReport
 	if err := json.Unmarshal([]byte(output), &parsed); err != nil {
@@ -95,7 +101,10 @@ func TestMarkdownFormatter_FormatValidation(t *testing.T) {
 		},
 	}
 
-	output := f.FormatValidation(report)
+	output, err := f.FormatValidation(report)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if !strings.Contains(output, "# Validation Report") {
 		t.Error("Output missing header")
@@ -115,7 +124,10 @@ func TestTextFormatter_FormatBatchValidation(t *testing.T) {
 		Duration: time.Second,
 	}
 
-	output := f.FormatBatchValidation(result, false)
+	output, err := f.FormatBatchValidation(result, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if !strings.Contains(output, "Batch Validation Report") {
 		t.Error("Output missing title")
@@ -160,7 +172,10 @@ func TestTextFormatter_FormatRepair(t *testing.T) {
 		},
 	}
 
-	output := f.FormatRepair(result, nil)
+	output, err := f.FormatRepair(result, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(output, "Repair Report") {
 		t.Error("Output missing title")
 	}
@@ -176,7 +191,10 @@ func TestTextFormatter_FormatBatchRepair(t *testing.T) {
 		Invalid: []operations.Result{{FilePath: "invalid.epub", Repair: &ebmlib.RepairResult{Success: false}}},
 	}
 
-	output := f.FormatBatchRepair(result, false)
+	output, err := f.FormatBatchRepair(result, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(output, "Batch Repair Report") {
 		t.Error("Output missing title")
 	}
@@ -185,7 +203,10 @@ func TestTextFormatter_FormatBatchRepair(t *testing.T) {
 func TestJSONFormatter_FormatRepair(t *testing.T) {
 	f := &JSONFormatter{}
 	result := &ebmlib.RepairResult{Success: true}
-	output := f.FormatRepair(result, nil)
+	output, err := f.FormatRepair(result, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(output, `"success": true`) {
 		t.Error("JSON output missing success field")
 	}
@@ -194,7 +215,10 @@ func TestJSONFormatter_FormatRepair(t *testing.T) {
 func TestMarkdownFormatter_FormatRepair(t *testing.T) {
 	f := &MarkdownFormatter{}
 	result := &ebmlib.RepairResult{Success: true}
-	output := f.FormatRepair(result, nil)
+	output, err := f.FormatRepair(result, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(output, "# Repair Report") {
 		t.Error("Markdown output missing header")
 	}
@@ -251,7 +275,10 @@ func TestJSONFormatter_FormatBatchValidation(t *testing.T) {
 		Total: 1,
 		Valid: []operations.Result{{FilePath: "v.epub"}},
 	}
-	output := f.FormatBatchValidation(result, false)
+	output, err := f.FormatBatchValidation(result, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(output, `"total": 1`) {
 		t.Error("JSON output missing total")
 	}
@@ -263,7 +290,10 @@ func TestJSONFormatter_FormatBatchRepair(t *testing.T) {
 		Total: 1,
 		Valid: []operations.Result{{FilePath: "v.epub"}},
 	}
-	output := f.FormatBatchRepair(result, false)
+	output, err := f.FormatBatchRepair(result, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(output, `"total": 1`) {
 		t.Error("JSON output missing total")
 	}
@@ -275,7 +305,10 @@ func TestMarkdownFormatter_FormatBatchValidation(t *testing.T) {
 		Total: 1,
 		Valid: []operations.Result{{FilePath: "v.epub"}},
 	}
-	output := f.FormatBatchValidation(result, false)
+	output, err := f.FormatBatchValidation(result, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(output, "# Batch Validation Report") {
 		t.Error("Markdown output missing header")
 	}
@@ -287,7 +320,10 @@ func TestMarkdownFormatter_FormatBatchRepair(t *testing.T) {
 		Total: 1,
 		Valid: []operations.Result{{FilePath: "v.epub"}},
 	}
-	output := f.FormatBatchRepair(result, false)
+	output, err := f.FormatBatchRepair(result, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(output, "# Batch Repair Report") {
 		t.Error("Markdown output missing header")
 	}
