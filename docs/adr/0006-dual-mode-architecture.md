@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Only a launch without arguments opens the menu. A single path selects validation. A directory triggers recursive batch validation.
 
 ## Context
 
@@ -14,7 +14,7 @@ We need a way to support both use cases in a single application while keeping th
 
 We will implement a **Dual-Mode Architecture** where the application behaves differently based on how it is invoked:
 
-1. **TUI Mode (Default)**: Running the application without arguments (or with TUI-specific flags) launches the interactive Bubbletea interface.
+1. **TUI Mode (Default)**: Running the application without arguments launches the interactive Bubbletea interface.
 2. **CLI Mode**: Running the application with arguments (subcommands like `validate`, `repair`) or file paths launches the Cobra-based command-line interface.
 
 ## Implementation
@@ -24,7 +24,7 @@ We will implement a **Dual-Mode Architecture** where the application behaves dif
   - Else: Execute Cobra root command (`cli.Execute()`).
 - **CLI Framework**: Use `spf13/cobra` for robust command and flag parsing.
 - **Shared Logic**: Business logic (validation, repair, batch processing) is moved to `internal/operations` to be consumed by both `internal/tui` and `internal/cli`.
-- **Bypass Mode**: The CLI root command is configured to accept arbitrary arguments. If a file or directory path is provided as the first argument, it defaults to a `validate` operation, allowing for quick checks (`ebm book.epub`).
+- **Bypass Mode**: The CLI root command is configured to accept one optional path. If a file or directory path is provided as the first argument, it defaults to a `validate` operation, allowing for quick checks (`ebm book.epub`).
 
 ## Consequences
 

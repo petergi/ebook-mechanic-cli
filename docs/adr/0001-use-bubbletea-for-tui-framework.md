@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. The implementation uses Bubble Tea with a coordinator and separate screen models. See the [interactive guide](../USER_GUIDE.md) for current controls.
 
 ## Context
 

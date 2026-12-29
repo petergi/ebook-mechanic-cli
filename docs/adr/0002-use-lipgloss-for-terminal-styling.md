@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. The styling sketches below record the original design. Current styles are in `internal/tui/styles`.
 
 ## Context
 

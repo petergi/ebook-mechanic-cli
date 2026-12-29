@@ -2,6 +2,8 @@
 
 Architecture Decision Records for ebook-mechanic-cli.
 
+Records describe decisions at the time they were made. Use the current guides for commands and supported options.
+
 ## Index
 
 - [ADR 0001: Use Bubbletea for TUI framework](adr/0001-use-bubbletea-for-tui-framework.md)
@@ -10,5 +12,5 @@ Architecture Decision Records for ebook-mechanic-cli.
 - [ADR 0004: 95 percent test coverage requirement](adr/0004-95-percent-test-coverage-requirement.md)
 - [ADR 0005: Concurrency model for batch processing](adr/0005-concurrency-model-for-batch-processing.md)
 - [ADR 0006: Dual-mode architecture](adr/0006-dual-mode-architecture.md)
-- [ADR 0007: Repair save modes and optional post-repair validation](adr/0007-repair-save-modes-and-validation.md)
+- [ADR 0007 · Superseded repair save modes](adr/0007-repair-save-modes-and-validation.md)
 - [ADR 0008 · Verified repair](adr/0008-verified-repair.md)

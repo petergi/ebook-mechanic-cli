@@ -1,158 +1,69 @@
-
 # Architecture
 
-## Overview
+`cmd/ebm/main.go` starts the Bubble Tea terminal menu when there are no
+arguments. With arguments, Cobra handles commands and a single shorthand path.
+Both interfaces call `internal/operations`. The executable owns process exits.
 
-ebook-mechanic-cli is a dual-mode application providing both a Terminal User Interface (TUI) and a Command Line Interface (CLI) for validating and repairing EPUB and PDF ebook files. It is built on top of the `ebook-mechanic-lib` library, utilizing Bubbletea/Lipgloss for the TUI and Cobra for the CLI.
+| Area | Responsibility |
+| --- | --- |
+| `internal/cli` | Commands, flags, deadlines, standard input, report filtering and text, Markdown and JSON output |
+| `internal/tui` | Session settings, active operation, cancellation and screen transitions |
+| `internal/tui/models` and `internal/tui/styles` | Menu, browser, settings, progress, reports and read-only Calibre inventory |
+| `internal/operations` | Discovery, worker scheduling, validation, repair, recovery and reviewed folder moves |
+| `internal/report` | Exclusive report creation, unique interactive filenames, escaping and final write checks |
+| `ebook-mechanic-lib/pkg/ebmlib` | Validation, repair previews, checked candidate generation and domain types |
 
-## Design Principles
+The module pins the library in `go.mod`. Local workspaces may override it during
+development. Standalone tests and release builds disable workspace overrides.
 
-1. **Dual-Mode Experience**: Offer a rich interactive TUI for exploration and a scriptable CLI for automation, selectable at runtime.
-2. **Separation of Concerns**: Maintain clear boundaries between UI logic (TUI/CLI), business operations, and the underlying library.
-3. **Testability**: Achieve high test coverage through comprehensive unit and integration tests for both modes.
-4. **Extensibility**: Design components to be easily extended for new features and operations.
-5. **Performance**: Ensure responsiveness and efficiency, especially during batch operations, using concurrent processing.
+## From selection to result
 
-## High-Level Architecture
+1. A directory scan finishes before work begins. The scanner rejects malformed
+   options, filters entries and sorts the paths. An explicit multi-file selection
+   bypasses directory discovery. Repair planning checks identities and duplicate
+   inputs before dispatch.
+2. The batch coordinator assigns work to a bounded pool. Task and completion
+   channels are unbuffered. A single buffered progress slot holds the latest
+   update. Progress can skip intermediate counts. Final results come from the
+   completed work, independently of progress messages.
+3. Each file gets a deadline. Cancellation stops admission and drains active
+   work. The interactive coordinator uses a run identifier to reject stale
+   completions. A stop-on-error batch marks unstarted work as skipped.
+4. Aggregation preserves one outcome for each planned file, including
+   unfinished work. CLI reporting and the interactive screens use these
+   results. A reporting failure can follow a completed repair.
 
----
+## Resource use
 
-```text
-┌─────────────────────────────────────────────────────────────┐
-│                         User                                │
-└────────────────────────┬────────────────────────────────────┘
-                         │
-                         ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Entry Point (main.go)                    │
-│           (Detects mode based on arguments)                 │
-└────────────┬───────────────────────────────┬────────────────┘
-             │                               │
-             ▼                               ▼
-┌───────────────────────────┐   ┌─────────────────────────────┐
-│   TUI Layer (Bubbletea)   │   │      CLI Layer (Cobra)      │
-│  ┌──────┐ ┌──────┐ ┌────┐ │   │  ┌──────┐ ┌──────┐ ┌─────┐  │
-│  │ Menu │ │ File │ │Prog│ │   │  │ Root │ │ Val  │ │ Rep │  │
-│  └──────┘ └──────┘ └────┘ │   │  └──────┘ └──────┘ └─────┐  │
-│                           │   │  ┌──────┐ ┌──────┐ ┌─────┐  │
-│  Styling: Lipgloss        │   │  │Batch │ │Output│ │Flags│  │
-└────────────┬──────────────┘   │  └──────┘ └──────┘ └─────┘  │
-             │                  └────────────┬────────────────┘
-             │                               │
-             ▼                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│                  Operations Layer                           │
-│  ┌────────────────────────────────────────────────┐         │
-│  │  Validate  │  Repair  │  Batch  │  Discovery   │         │
-│  └────────────────────────────────────────────────┘         │
-│                                                             │
-│  - Orchestrates library calls                               │
-│  - Manages concurrent worker pools                          │
-│  - Handles errors, context, and progress reporting          │
-└────────────────────────┬────────────────────────────────────┘
-                         │
-                         ▼
-┌─────────────────────────────────────────────────────────────┐
-│              ebook-mechanic-lib (External)                  │
-│  ┌────────────────────────────────────────────────┐         │
-│  │  ValidateEPUB  │  ValidatePDF  │  Repair       │         │
-│  └────────────────────────────────────────────────┘         │
-└─────────────────────────────────────────────────────────────┘
-```
+The scheduler limits workers to 64 and bounds estimated concurrent input work
+to 1 GiB. It reserves 512 MiB per EPUB. PDF cost is six times file size, with
+a floor of 32 MiB and a ceiling of 1 GiB. These estimates exclude runtime,
+parser and reporting overhead. They do not guarantee a process memory limit.
 
----
+Standard input goes to a limited temporary file. Detailed batch JSON v2
+stores completed rows in a private temporary file before discarding large
+details. The final writer copies them in sorted path order, adding rows for
+unstarted work. Summary mode keeps counts and recovery details. Detailed
+legacy reports and interactive results remain in memory.
 
-## Component Architecture
+## File changes
 
-### 1. TUI Layer (`internal/tui/`)
+The macOS publisher takes an advisory lock, clones the original into a
+private transaction directory and prepares a separate candidate. It requires
+every promised automated action to complete, checks the finalized candidate,
+writes intent and rechecks identities and content before exchanging names.
+Other platforms refuse in-place repair. A post-exchange failure requires
+[recovery review](adr/0008-verified-repair.md).
 
-The TUI layer implements the Bubbletea Model-View-Update (MVU) pattern:
+CLI report destinations are reserved before in-place repair. The caller
+checks formatting, write and finalization errors. The terminal menu creates
+a separate file for each save. Neither interface schedules automatic removal
+or cleanup after a failed operation.
 
-#### Models (`internal/tui/models/`)
+Calibre scanning reads folders. On macOS a separate command can review one
+unmanaged folder, obtain fresh approval, recheck the plan and move the folder
+under a private quarantine directory. Restoration checks the journal and
+requires an unoccupied destination and new approval.
 
-- **menu.go**: Main menu with multi-select capability options.
-- **browser.go**: Interactive file browser supporting single and multi-file selection.
-- **progress.go**: Progress indicator with real-time updates and spinner.
-- **report.go**: Styled report viewer with tabs for filtering (Valid, Invalid, Errored).
-- **settings.go**: Settings screen for worker count and aggressive repair.
-
-#### Application (`internal/tui/app.go`)
-
-- Coordinates state transitions and handles global messages (like batch progress streaming).
-
-### 2. CLI Layer (`internal/cli/`)
-
-The CLI layer uses Cobra for command processing:
-
-- **root.go**: Root command and global flags. Handles "bypass mode" (running file/dir directly).
-- **validate.go**: `validate` command implementation.
-- **repair.go**: `repair` command implementation.
-- **batch.go**: `batch` subcommands for bulk processing.
-- **output.go**: Formatters for Text, JSON, and Markdown output.
-- **reporter.go**: Logic for generating and writing reports.
-
-### 3. Operations Layer (`internal/operations/`)
-
-Shared business logic bridging TUI/CLI and the library:
-
-- **batch.go**:
-  - Worker pool implementation for concurrent processing.
-  - Result aggregation and categorization (Valid, Invalid, Errored).
-  - Context-aware cancellation and progress channel management.
-- **validate.go** & **repair.go**: Single book operations. In-place work requires verified backup and validation.
-- **File Discovery**: Robust logic for finding files (recursive, max depth, glob ignores).
-
-### 4. File and report safety
-
-The checked writer prepares a separate candidate. The macOS publisher clones
-the original, validates the finalized candidate and uses a name exchange after
-checking identities and digests. Other platforms refuse publication. The
-[recovery decision](adr/0008-verified-repair.md) describes the journal.
-
-The batch scheduler owns admission, completion and the latest progress update.
-A run ID separates interactive operations. CLI reports reserve new destinations
-before publication. The version 2 JSON encoder streams one ordered row per file.
-Calibre scanning is read-only. A separate macOS operation can move one approved,
-unmanaged metadata folder and restore it into an unoccupied location.
-
-## Data Flow
-
-### Batch Processing Flow (CLI/TUI)
-
----
-
-```text
-User initiates batch (CLI args or TUI selection)
-       ↓
-Discover regular books (operations.Discover)
-       ↓
-Initialize Worker Pool (BatchProcessor)
-       ↓
-Spawn Workers (goroutines) ← Tasks (channel)
-       ↓
-Stream Progress updates → CLI ProgressBar / TUI Progress Model
-       ↓
-Collect Results (Valid/Invalid/Errored)
-       ↓
-Generate Report (Formatters/ReportModel)
-```
-
----
-
-## Concurrency Model
-
-- **Worker Pools**: Operations use a configurable worker pool to process files concurrently, maximizing throughput while respecting system limits.
-- **Channels**: Communication between workers, the coordinator, and the UI (CLI/TUI) happens via buffered channels to prevent blocking.
-- **Context Propagation**: `context.Context` is used throughout to handle cancellation (e.g., Ctrl+C) gracefully across all layers.
-
-## Error Handling
-
-- **Categorization**: Errors are categorized into Validation Failures (invalid content) and System Errors (IO, permissions).
-- **Graceful Failure**: In batch mode, individual file errors do not stop the entire process (unless configured to).
-- **Reporting**: Detailed error messages are provided in reports, distinguished by severity.
-
-## Performance
-
-- **Streaming**: Large file processing avoids loading entire contents into memory where possible.
-- **Concurrency**: CPU-bound tasks (validation) are parallelized.
-- **Rendering**: TUI rendering is optimized to only update changed parts; CLI output is buffered.
+See the [command guide](CLI_REFERENCE.md) for limits and output fields, and the
+[decision index](ADR_INDEX.md) for the history of these choices.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. The original sketches below predate the live scheduler. Its coordinator owns admission, unbuffered task and completion channels, a one-slot progress channel and an estimated memory budget. See [architecture](../ARCHITECTURE.md) for current behavior.
 
 ## Context
 

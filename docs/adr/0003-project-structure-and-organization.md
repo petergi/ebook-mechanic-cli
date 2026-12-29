@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. The tree below illustrates the initial design. See [architecture](../ARCHITECTURE.md) for current package responsibilities and the [testing guide](../TESTING.md) for active checks.
 
 ## Context
 

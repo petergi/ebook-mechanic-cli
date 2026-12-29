@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted
+Accepted. The current requirement is at least 95% statement coverage in **each** package, including the entry point.
+The [coverage gate](../../scripts/coverage-gate.py) uses exact counts.
+The aggregate check, exclusions, package exceptions and pull request comments below are historical proposals. See [release checks](../CI.md).
 
 ## Context
 

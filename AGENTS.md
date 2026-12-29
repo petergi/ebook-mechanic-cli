@@ -11,8 +11,9 @@ ebook-mechanic-cli is a CLI tool for ebook processing and management, written in
 - `internal/tui/` contains the Bubble Tea app coordinator, models, and styles.
 - `docs/` contains architecture and ADRs.
 - Build artifacts go to `build/` and `dist/`.
-- Completion scripts are generated into `completions/`.
-- Temporary test data is stored in `test-library/`.
+- The completion command prints scripts to standard output.
+- Small generated fixtures are tracked under `internal/operations/testdata/`.
+  The optional repair fixture helper uses `test-library/` by default.
 
 ## Build, Test, and Development Commands
 
@@ -21,6 +22,10 @@ ebook-mechanic-cli is a CLI tool for ebook processing and management, written in
 - Run `make check` and `make docs-links`.
 - Run `make coverage-check` to enforce the per-package release requirement.
 - Exercise file changes only on generated books in temporary directories.
+- Have a documentation specialist check changes against the current source,
+  command help, workflows and tests. Update every affected guide and example in
+  the same stage. Mark superseded decisions and preserve their historical context.
+  Run documented commands in an isolated copy and verify local links.
 
 ## Coding Style & Naming Conventions
 
@@ -56,4 +61,4 @@ ebook-mechanic-cli is a CLI tool for ebook processing and management, written in
 
 - `.gitignore` excludes IDE-specific directories (`.vscode/`, `.idea/`, `.cursor/`, etc.).
 - Temporary files and debug artifacts are excluded from version control.
-- Report files are generated dynamically and not committed.
+- Keep generated reports out of source control. Only selected paths are ignored.
